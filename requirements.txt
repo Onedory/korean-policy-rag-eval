@@ -6,6 +6,11 @@ fastapi==0.168.5
 uvicorn==0.58.0
 pydantic==2.14.4
 
+# 환경 변수, HTTP 호출, HTML 본문 추출
+python-dotenv==1.2.5
+httpx==0.29.0
+beautifulsoup4==4.15.0
+
 # 임베딩과 색인
 # torch, transformers, numpy는 아래 두 패키지가 어차피 설치한다.
 # 버전이 달라지면 벡터 값이 달라질 수 있어 함께 고정한다.
