@@ -1,0 +1,19 @@
+# -*- coding: utf-8 -*-
+# 윗줄은 지우지 않는다. 한글 Windows의 구버전 pip가 이 파일을 cp949로 읽다가 실패하는 것을 막는다.
+
+# API
+fastapi==0.168.5
+uvicorn==0.58.0
+pydantic==2.14.4
+
+# 임베딩과 색인
+# torch, transformers, numpy는 아래 두 패키지가 어차피 설치한다.
+# 버전이 달라지면 벡터 값이 달라질 수 있어 함께 고정한다.
+sentence-transformers==6.3.0
+faiss-cpu==1.16.1
+torch==2.16.0
+transformers==5.27.1
+numpy==2.4.6
+
+# 테스트
+pytest==9.2.0
