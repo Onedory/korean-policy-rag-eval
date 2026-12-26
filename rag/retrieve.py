@@ -33,6 +33,11 @@ class Retriever:
         # 색인을 만들 때와 같은 버전의 모델로 질문을 임베딩해야 점수가 의미 있다.
         return cls(index, Embedder(model, index.meta["revision"]))
 
+    @property
+    def meta(self) -> dict:
+        """색인을 만든 모델의 이름, 리비전, 프롬프트."""
+        return self._index.meta
+
     def search(self, question: str, k: int = TOP_K) -> list[Hit]:
         chunks = self._index.chunks
         scores, rows = self._index.vectors.search(self._embedder.embed_query(question), len(chunks))
