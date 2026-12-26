@@ -1,0 +1,137 @@
+"""엘리스 ML API(OpenAI 호환)를 호출하고, 응답을 Pydantic으로 검사한다."""
+
+import json
+from dataclasses import dataclass
+from typing import Generic, TypeVar
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from app.config import ModelConfig
+
+T = TypeVar("T", bound=BaseModel)
+
+# 첫 시도와 재시도 한 번
+MAX_ATTEMPTS = 2
+# 추론 모델은 답하기 전에 오래 생각할 수 있어 넉넉하게 둔다.
+TIMEOUT_SECONDS = 120
+
+
+class LLMError(Exception):
+    """호출 자체가 실패했다. HTTP 오류면 status에 상태 코드가 있다."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+class LLMOutputError(LLMError):
+    """호출은 됐지만 출력이 요구한 형식과 끝내 맞지 않았다."""
+
+
+@dataclass(frozen=True)
+class LLMResult(Generic[T]):
+    parsed: T
+    # 재시도에도 비용이 들기 때문에 버린 응답까지 모두 남긴다.
+    responses: list[dict]
+
+    @property
+    def model(self) -> str | None:
+        """요청한 이름이 아니라 응답에 적힌 모델 ID"""
+        return self.responses[-1].get("model")
+
+    @property
+    def input_tokens(self) -> int | None:
+        return self._sum_usage("prompt_tokens")
+
+    @property
+    def output_tokens(self) -> int | None:
+        return self._sum_usage("completion_tokens")
+
+    def _sum_usage(self, key: str) -> int | None:
+        counts = [(response.get("usage") or {}).get(key) for response in self.responses]
+        # 사용량이 없는 응답이 있으면 0으로 꾸미지 않고 모른다고 표시한다.
+        return None if None in counts else sum(counts)
+
+
+class LLMClient:
+    def __init__(self, config: ModelConfig, transport: httpx.BaseTransport | None = None):
+        # transport는 테스트에서 가짜 서버를 넣을 때만 쓴다.
+        self.config = config
+        self._http = httpx.Client(
+            headers={"Authorization": f"Bearer {config.api_key}"},
+            timeout=TIMEOUT_SECONDS,
+            transport=transport,
+        )
+
+    def list_models(self) -> list[str]:
+        """이 주소에서 쓸 수 있는 모델 ID를 돌려준다."""
+        body = self._request("GET", "/models")
+        try:
+            return [item["id"] for item in body["data"]]
+        except (KeyError, TypeError):
+            raise LLMError("모델 목록의 형식이 예상과 다릅니다.") from None
+
+    def ask(self, messages: list[dict], schema: type[T], use_schema: bool = True) -> LLMResult[T]:
+        """schema 형식의 답을 받는다. 형식이 틀리면 한 번만 다시 요청한다.
+
+        use_schema=False면 구조화 출력 대신 지시문으로 JSON을 요구한다.
+        """
+        payload = build_payload(self.config.model, messages, schema, use_schema)
+        responses = []
+        for _ in range(MAX_ATTEMPTS):
+            body = self._request("POST", "/chat/completions", payload)
+            responses.append(body)
+            try:
+                return LLMResult(schema.model_validate_json(get_content(body)), responses)
+            except ValidationError:
+                continue
+        raise LLMOutputError(f"출력이 {MAX_ATTEMPTS}번 모두 {schema.__name__} 형식과 달랐습니다.")
+
+    def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+        try:
+            response = self._http.request(method, self.config.base_url + path, json=payload)
+        except httpx.HTTPError as error:
+            # 원래 예외의 문구에는 요청 정보가 섞일 수 있어 종류만 남긴다.
+            raise LLMError(f"연결 실패: {type(error).__name__}") from None
+
+        if response.is_error:
+            raise LLMError(self._describe_error(response), response.status_code)
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise LLMError("응답이 JSON 객체가 아닙니다. BASE_URL을 확인하세요.")
+        return body
+
+    def _describe_error(self, response: httpx.Response) -> str:
+        # 인증 오류의 본문에는 Key 일부가 들어 있을 수 있어 출력하지 않는다.
+        if response.status_code in (401, 403):
+            return f"HTTP {response.status_code}: Key 또는 접근 권한을 확인하세요."
+        body = response.text.replace(self.config.api_key, "[KEY]")
+        return f"HTTP {response.status_code}: {body[:300]}"
+
+
+def build_payload(model: str, messages: list[dict], schema: type[BaseModel], use_schema: bool) -> dict:
+    """temperature와 seed는 지원을 확인하지 못해 보내지 않는다."""
+    json_schema = schema.model_json_schema()
+    if use_schema:
+        response_format = {
+            "type": "json_schema",
+            "json_schema": {"name": schema.__name__, "strict": True, "schema": json_schema},
+        }
+        return {"model": model, "messages": messages, "response_format": response_format}
+
+    instruction = "다음 JSON Schema에 맞는 JSON만 출력하세요. 설명과 코드 블록은 쓰지 마세요.\n"
+    instruction += json.dumps(json_schema, ensure_ascii=False)
+    return {"model": model, "messages": [{"role": "system", "content": instruction}, *messages]}
+
+
+def get_content(body: dict) -> str:
+    try:
+        content = body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        raise LLMError("응답에 choices[0].message.content가 없습니다.") from None
+    # 모델이 답을 거부하면 null이 올 수 있다. 빈 문자열은 형식 오류로 처리된다.
+    return content or ""
