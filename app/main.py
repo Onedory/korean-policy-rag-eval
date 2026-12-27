@@ -17,8 +17,9 @@ from rag.retrieve import Retriever
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v1"
-SEARCH_VERSION = "v1"
+# Dev 비교(reports/experiments.md)에서 고른 버전
+PROMPT_VERSION = "v3"
+SEARCH_VERSION = "v2"
 
 
 @asynccontextmanager
