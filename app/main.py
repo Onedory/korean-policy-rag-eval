@@ -20,8 +20,8 @@ from rag.retrieve import Retriever
 
 logger = logging.getLogger(__name__)
 
-# Dev 비교(reports/experiments.md)에서 고른 버전
-PROMPT_VERSION = "v3"
+# 연습용 문항의 비교(reports/experiments.md)에서 고른 버전
+PROMPT_VERSION = "v6"
 SEARCH_VERSION = "v2"
 
 
