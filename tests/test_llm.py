@@ -10,6 +10,14 @@ from app.config import ModelConfig
 from rag.llm import LLMClient, LLMError, LLMOutputError
 
 SECRET = "secret-key-123"
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    """다시 부르기 전에 기다리는 시간을 없앤다."""
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+
+
 MESSAGES = [{"role": "user", "content": "안녕"}]
 
 
@@ -115,3 +123,31 @@ def test_json_in_code_block_is_accepted_without_retry():
     client, requests = make_client(completion('```json\n{"message": "a"}\n```'))
     assert client.ask(MESSAGES, Reply, use_schema=False).parsed.message == "a"
     assert len(requests) == 1
+
+
+def test_busy_server_is_retried():
+    client, requests = make_client(httpx.Response(503), httpx.Response(503), completion('{"message": "a"}'))
+    assert client.ask(MESSAGES, Reply).parsed.message == "a"
+    assert len(requests) == 3
+
+
+def test_busy_server_gives_up_after_waiting():
+    client, requests = make_client(*[httpx.Response(503, text="busy")] * 3)
+    with pytest.raises(LLMError) as error:
+        client.ask(MESSAGES, Reply)
+    assert error.value.status == 503 and len(requests) == 3
+
+
+def test_cut_output_is_retried_with_longer_limit():
+    cut = {"model": "m", "choices": [{"message": {"content": '{"mess'}, "finish_reason": "length"}]}
+    client, requests = make_client(httpx.Response(200, json=cut), completion('{"message": "a"}'))
+    assert client.ask(MESSAGES, Reply).parsed.message == "a"
+    assert "max_tokens" not in json.loads(requests[0].content)
+    assert json.loads(requests[1].content)["max_tokens"] == 8000
+
+
+def test_format_error_tells_why_output_ended():
+    cut = {"model": "m", "choices": [{"message": {"content": "{"}, "finish_reason": "length"}]}
+    client, _ = make_client(*[httpx.Response(200, json=cut)] * 2)
+    with pytest.raises(LLMOutputError, match="length, length"):
+        client.ask(MESSAGES, Reply)

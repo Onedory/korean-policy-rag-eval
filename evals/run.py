@@ -221,6 +221,10 @@ def main() -> int:
         return 1
     print("\n" + path.read_text(encoding="utf-8").split("## 실패한 문항")[0])
     print("전체 리포트:", path.relative_to(record.ROOT).as_posix())
+    scores = json.loads((record.RUNS_DIR / path.stem / "scores.json").read_text(encoding="utf-8"))
+    if scores["answer_errors"] or scores["judge_errors"]:
+        print(f"오류로 빠진 문항이 있습니다. 마저 하려면: python -m evals.run --resume {path.stem}")
+        return 1
     return 0
 
 

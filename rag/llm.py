@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -14,6 +15,11 @@ T = TypeVar("T", bound=BaseModel)
 
 # 첫 시도와 재시도 한 번
 MAX_ATTEMPTS = 2
+# 서버가 잠시 바쁠 때 나는 오류. 잠깐 기다렸다가 다시 부르면 대부분 풀린다.
+BUSY_STATUS = (429, 502, 503, 504)
+WAIT_SECONDS = (2, 6)
+# 출력이 길어 중간에 잘렸을 때, 다시 부르면서 요청하는 길이
+LONG_OUTPUT_TOKENS = 8000
 # 추론 모델은 답하기 전에 오래 생각할 수 있어 넉넉하게 둔다.
 TIMEOUT_SECONDS = 120
 
@@ -86,15 +92,25 @@ class LLMClient:
             try:
                 return LLMResult(schema.model_validate_json(remove_code_block(get_content(body))), responses)
             except ValidationError:
-                continue
-        raise LLMOutputError(f"출력이 {MAX_ATTEMPTS}번 모두 {schema.__name__} 형식과 달랐습니다.")
+                if stop_reason(body) == "length":
+                    payload = payload | {"max_tokens": LONG_OUTPUT_TOKENS}
+        reasons = ", ".join(str(stop_reason(body)) for body in responses)
+        raise LLMOutputError(f"출력이 {MAX_ATTEMPTS}번 모두 {schema.__name__} 형식과 달랐습니다. 끝난 이유: {reasons}")
 
-    def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+    def _send(self, method: str, path: str, payload: dict | None) -> httpx.Response:
         try:
-            response = self._http.request(method, self.config.base_url + path, json=payload)
+            return self._http.request(method, self.config.base_url + path, json=payload)
         except httpx.HTTPError as error:
             # 원래 예외의 문구에는 요청 정보가 섞일 수 있어 종류만 남긴다.
             raise LLMError(f"연결 실패: {type(error).__name__}") from None
+
+    def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+        response = self._send(method, path, payload)
+        for seconds in WAIT_SECONDS:
+            if response.status_code not in BUSY_STATUS:
+                break
+            time.sleep(seconds)
+            response = self._send(method, path, payload)
 
         if response.is_error:
             raise LLMError(self._describe_error(response), response.status_code)
@@ -136,6 +152,11 @@ def get_content(body: dict) -> str:
         raise LLMError("응답에 choices[0].message.content가 없습니다.") from None
     # 모델이 답을 거부하면 null이 올 수 있다. 빈 문자열은 형식 오류로 처리된다.
     return content or ""
+
+
+def stop_reason(body: dict) -> str | None:
+    """모델이 출력을 끝낸 이유. 길이 제한에 걸려 잘리면 length다."""
+    return body["choices"][0].get("finish_reason")
 
 
 def remove_code_block(text: str) -> str:
