@@ -63,9 +63,10 @@ class LLMResult(Generic[T]):
 
 
 class LLMClient:
-    def __init__(self, config: ModelConfig, transport: httpx.BaseTransport | None = None):
-        # transport는 테스트에서 가짜 서버를 넣을 때만 쓴다.
+    def __init__(self, config: ModelConfig, transport: httpx.BaseTransport | None = None, options: dict | None = None):
+        # transport는 테스트에서 가짜 서버를 넣을 때만 쓴다. options는 요청마다 함께 보낼 설정이다(예: 추론 강도).
         self.config = config
+        self._options = options or {}
         self._http = httpx.Client(
             headers={"Authorization": f"Bearer {config.api_key}"},
             timeout=TIMEOUT_SECONDS,
@@ -85,7 +86,7 @@ class LLMClient:
 
         use_schema=False면 구조화 출력 대신 지시문으로 JSON을 요구한다.
         """
-        payload = build_payload(self.config.model, messages, schema, use_schema)
+        payload = build_payload(self.config.model, messages, schema, use_schema) | self._options
         responses = []
         for _ in range(MAX_ATTEMPTS):
             body = self._complete(payload)

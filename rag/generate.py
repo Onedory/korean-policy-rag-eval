@@ -40,6 +40,21 @@ class Draft(BaseModel):
     citations: list[DraftCitation]
 
 
+class EvidenceFirstDraft(BaseModel):
+    """내용은 같고 쓰는 순서만 다르다. 근거를 먼저 고르게 하고, 글을 내보내기 전에 인용을 검사할 수 있다."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Action
+    missing_info: list[str]
+    citations: list[DraftCitation]
+    message: str
+
+
+# 프롬프트에 적힌 출력 순서와 맞춘다. 여기에 없는 버전은 글을 먼저 쓴다.
+DRAFT_FORMATS = {"v5": EvidenceFirstDraft}
+
+
 @dataclass(frozen=True)
 class AnswerResult:
     """API 응답과, 평가에서 원인을 찾을 때 쓸 중간 기록"""
@@ -69,6 +84,7 @@ class Answerer:
         self._retriever = retriever
         self._client = client
         self._prompt_version = prompt_version
+        self._draft_format = DRAFT_FORMATS.get(prompt_version, Draft)
         self._system_prompt = (PROMPT_DIR / f"answer_{prompt_version}.md").read_text(encoding="utf-8")
 
     def answer(self, question: str) -> AnswerResult:
@@ -81,7 +97,7 @@ class Answerer:
         llm_responses, rejections = [], []
         draft, model = None, None
         while draft is None and len(rejections) < MAX_GENERATIONS:
-            result = self._client.ask(messages, Draft)
+            result = self._client.ask(messages, self._draft_format)
             llm_responses += result.responses
             model = result.model
             problem = find_problem(result.parsed, hits)
@@ -109,7 +125,7 @@ def build_messages(system_prompt: str, question: str, hits: list[Hit]) -> list[d
     ]
 
 
-def find_problem(draft: Draft, hits: list[Hit]) -> str | None:
+def find_problem(draft: Draft | EvidenceFirstDraft, hits: list[Hit]) -> str | None:
     """내보내면 안 되는 답이면 이유를 돌려준다."""
     if not draft.message.strip():
         return "답변 글이 비어 있음"
@@ -133,7 +149,7 @@ def remove_spaces(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def build_response(draft: Draft, hits: list[Hit], meta: Meta) -> AskResponse:
+def build_response(draft: Draft | EvidenceFirstDraft, hits: list[Hit], meta: Meta) -> AskResponse:
     chunks = {hit.chunk.chunk_id: hit.chunk for hit in hits}
     citations = [
         Citation(
