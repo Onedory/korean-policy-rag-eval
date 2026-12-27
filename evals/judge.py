@@ -1,4 +1,4 @@
-"""LLM Judge가 수용기준과 근거 충실성을 판정한다."""
+"""LLM Judge가 수용기준, 근거 충실성, 질문 관련성을 판정한다."""
 
 from pathlib import Path
 from typing import Literal
@@ -11,6 +11,7 @@ from rag.llm import LLMClient
 PROMPT_DIR = Path(__file__).resolve().parents[1] / "prompts"
 CRITERION_PROMPT = PROMPT_DIR / "judge_criterion.md"
 CLAIMS_PROMPT = PROMPT_DIR / "judge_claims.md"
+RELEVANCE_PROMPT = PROMPT_DIR / "judge_relevance.md"
 
 Verdict = Literal["예", "아니오"]
 
@@ -24,6 +25,10 @@ class CriterionVerdict(StrictModel):
     quote: str
     reason: str
     verdict: Verdict
+
+
+class RelevanceVerdict(CriterionVerdict):
+    """형식은 같고 quote에는 질문과 관계없는 구절을 쓴다."""
 
 
 class ClaimVerdict(StrictModel):
@@ -43,6 +48,7 @@ class Judge:
         self._client = client
         self._criterion_prompt = CRITERION_PROMPT.read_text(encoding="utf-8")
         self._claims_prompt = CLAIMS_PROMPT.read_text(encoding="utf-8")
+        self._relevance_prompt = RELEVANCE_PROMPT.read_text(encoding="utf-8")
 
     def judge(self, item: Item, message: str, cited_texts: list[str] | None) -> dict:
         """cited_texts가 None이면 근거 충실성은 판정하지 않는다."""
@@ -61,6 +67,11 @@ class Judge:
             responses += result.responses
             claims = [claim.model_dump() for claim in result.parsed.claims]
         return {"criteria": criteria, "claims": claims, "llm_responses": responses}
+
+    def judge_relevance(self, question: str, message: str) -> dict:
+        """Ragas처럼 답변에서 질문을 거꾸로 만들지 않는다. 되묻거나 거부한 답이 정답이어도 낮게 나오기 때문이다."""
+        result = self._ask(self._relevance_prompt, RelevanceVerdict, {"질문": question, "답변": message})
+        return {**result.parsed.model_dump(), "llm_responses": result.responses}
 
     def _ask(self, prompt: str, schema: type[BaseModel], parts: dict[str, str]):
         content = "\n\n".join(f"<{name}>\n{text}\n</{name}>" for name, text in parts.items())

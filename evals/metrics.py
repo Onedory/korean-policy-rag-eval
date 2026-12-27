@@ -26,6 +26,20 @@ def reciprocal_rank(item: Item, chunks: list[Chunk]) -> float | None:
     return 0.0
 
 
+def context_precision(item: Item, chunks: list[Chunk]) -> float | None:
+    """근거 청크가 위쪽 순위에 모여 있을수록 높다. Ragas의 Context Precision@K와 같은 식이다.
+
+    근거 청크가 나올 때마다 그 순위까지의 정밀도를 구해 평균한다. 근거가 1위와 3위면 (1/1 + 2/3) / 2다.
+    """
+    if not item.evidence:
+        return None
+    precisions = []
+    for rank, chunk in enumerate(chunks, 1):
+        if any(has_evidence(chunk, evidence) for evidence in item.evidence):
+            precisions.append((len(precisions) + 1) / rank)
+    return sum(precisions) / len(precisions) if precisions else 0.0
+
+
 # --- 행동 ---
 
 ACTIONS = ("answer", "clarify", "insufficient")

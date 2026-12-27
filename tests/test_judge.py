@@ -66,3 +66,11 @@ def test_no_claims_are_asked_without_documents():
     judge, requests = make_judge(YES, YES)
     assert judge.judge(ITEM, "언제 퇴사했나요?", None)["claims"] is None
     assert len(requests) == 2
+
+
+def test_relevance_sees_only_question_and_answer():
+    judge, requests = make_judge(YES)
+    result = judge.judge_relevance("언제까지 내요?", "14일 안에 내세요.")
+    assert result["verdict"] == "예" and len(result["llm_responses"]) == 1
+    content = requests[0]["messages"][-1]["content"]
+    assert "언제까지 내요?" in content and "14일 안에 내세요." in content and "수용기준" not in content

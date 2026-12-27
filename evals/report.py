@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import median
 
 from evals.dataset import EXPECTED_ACTION, ORIGINS, Item
-from evals.metrics import ACTIONS, action_rate, average, confusion, precision, recall, yes_rate
+from evals.metrics import ACTIONS, action_rate, average, confusion, context_precision, precision, recall, yes_rate
 from evals.record import ROOT, RUNS_DIR
 from rag.chunk import Chunk
 
@@ -40,8 +40,10 @@ def load_run(folder: Path) -> tuple[dict, list[Item], list[dict]]:
     chunks = {row["chunk_id"]: Chunk(**row) for row in read_lines(folder / "chunks.jsonl")}
     answers = read_latest(folder / "answers.jsonl")
     judgments = read_latest(folder / "judgments.jsonl")
+    relevance = read_latest(folder / "relevance.jsonl")
     rows = [
         make_row(item, repeat, answers.get((item.id, repeat)), judgments.get((item.id, repeat)), chunks)
+        | {"relevance": relevance.get((item.id, repeat))}
         for item in items
         for repeat in range(1, meta["settings"]["repeat"] + 1)
     ]
@@ -61,13 +63,15 @@ def make_row(item: Item, repeat: int, answer: dict | None, judgment: dict | None
     if not row["answered"]:
         return row
     response = answer["response"]
+    hits = [chunks[hit["chunk_id"]] for hit in answer["hits"]]
     row |= {
         "action": response["action"],
         "message": response["message"],
         "documents": cited_texts(response, chunks),
         "latency_ms": response["meta"]["latency_ms"],
         "replaced": len(answer["rejections"]) == 2,
-        "recall": recall(item, [chunks[hit["chunk_id"]] for hit in answer["hits"]]),
+        "recall": recall(item, hits),
+        "context_precision": context_precision(item, hits),
     }
     if judgment and not judgment["error"]:
         claims = judgment["claims"]
@@ -84,16 +88,33 @@ def make_row(item: Item, repeat: int, answer: dict | None, judgment: dict | None
 # --- 점수 ---
 
 
+def has_relevance(row: dict) -> bool:
+    return bool(row["relevance"] and not row["relevance"]["error"])
+
+
+def group_by_evidence(rows: list[dict]) -> dict[str, list[dict]]:
+    """검색이 근거를 얼마나 찾았는지로 나눈다. 틀린 이유가 검색인지 답변인지 가르기 위한 것이다."""
+    known = [row for row in rows if row["answered"] and row["recall"] is not None]
+    return {
+        "근거를 모두 찾음": [row for row in known if row["recall"] == 1],
+        "일부만 찾음": [row for row in known if 0 < row["recall"] < 1],
+        "하나도 못 찾음": [row for row in known if row["recall"] == 0],
+    }
+
+
 def summarize(rows: list[dict]) -> dict:
     """행 묶음 하나의 점수. 전체, 유형별, 출처별에 똑같이 쓴다."""
     done = [row for row in rows if row["answered"]]
     judged = [row for row in rows if row["judged"]]
+    relevance = [row["relevance"]["verdict"] for row in rows if has_relevance(row)]
     return {
         "count": len(rows),
         "action_accuracy": average([float(row["action"] == row["item"].expected_action) for row in done]),
         "recall": average([row["recall"] for row in done]),
+        "context_precision": average([row["context_precision"] for row in done]),
         "criteria_rate": average([row["criteria_rate"] for row in judged]),
         "support_rate": average([row["support_rate"] for row in judged]),
+        "relevance_rate": yes_rate(relevance),
         "support_count": sum(row["support_rate"] is not None for row in judged),
     }
 
@@ -121,9 +142,14 @@ def build_scores(rows: list[dict]) -> dict:
         },
         "by_type": by_type,
         "by_origin": {origin: summarize([r for r in rows if r["item"].origin == origin]) for origin in ORIGINS},
+        "by_evidence": {name: summarize(group) for name, group in group_by_evidence(rows).items()},
         "actions": score_actions(rows),
         "answer_errors": len(rows) - len(done),
-        "judge_errors": sum(row["answered"] and not row["judged"] for row in rows if row["repeat"] == JUDGED_REPEAT),
+        "judge_errors": sum(
+            row["answered"] and not (row["judged"] and has_relevance(row))
+            for row in rows
+            if row["repeat"] == JUDGED_REPEAT
+        ),
         "replaced": sum(row["replaced"] for row in done),
         "latency_ms": {"median": median(latencies), "max": max(latencies)} if latencies else None,
     }
@@ -137,19 +163,26 @@ def show(value: float | None) -> str:
 
 
 def summary_line(name: str, score: dict) -> str:
-    keys = ("action_accuracy", "recall", "criteria_rate", "support_rate")
+    keys = ("action_accuracy", "recall", "context_precision", "criteria_rate", "support_rate", "relevance_rate")
     cells = " | ".join(show(score[key]) for key in keys)
     return f"| {name} | {score['count']} | {cells} | {score['support_count']} |"
 
 
 def summary_table(scores: dict) -> list[str]:
     return [
-        "| 구분 | 답변 수 | 행동 정확도 | Recall@5 | 수용기준 충족률 | 근거 충실성 | 충실성 대상 |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| 구분 | 답변 수 | 행동 정확도 | Recall@5 | Context Precision@5 | 수용기준 충족률 | 근거 충실성 | 질문 관련성 | 충실성 대상 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         summary_line("**전체**", scores["total"]),
         *[summary_line(kind, score) for kind, score in scores["by_type"].items()],
         *[summary_line(f"출처: {origin}", score) for origin, score in scores["by_origin"].items()],
     ]
+
+
+def evidence_table(groups: dict[str, dict]) -> list[str]:
+    lines = ["| 검색 결과 | 답변 수 | 행동 정확도 | 수용기준 충족률 |", "|---|---:|---:|---:|"]
+    for name, score in groups.items():
+        lines.append(f"| {name} | {score['count']} | {show(score['action_accuracy'])} | {show(score['criteria_rate'])} |")
+    return lines
 
 
 def action_table(actions: dict) -> list[str]:
@@ -171,6 +204,10 @@ def find_failures(row: dict) -> list[str]:
         texts = {criterion.id: criterion.text for criterion in row["item"].criteria}
         problems += [f"기준 미충족: {texts[c['id']]}" for c in row["criteria"] if c["verdict"] == "아니오"]
         problems += [f"근거 없는 주장: {c['claim']}" for c in row["claims"] or [] if c["verdict"] == "아니오"]
+    if has_relevance(row) and row["relevance"]["verdict"] == "아니오":
+        problems.append(f"질문과 맞지 않음: {row['relevance']['reason']}")
+    if problems and row["recall"] == 0:
+        problems.append("검색이 근거를 하나도 찾지 못함")
     return problems
 
 
@@ -204,6 +241,12 @@ def write_report(meta: dict, scores: dict, rows: list[dict]) -> str:
         "",
         f"유형별 점수의 평균: 행동 정확도 {show(scores['type_mean']['action_accuracy'])}, "
         f"수용기준 충족률 {show(scores['type_mean']['criteria_rate'])}",
+        "",
+        "## 검색이 근거를 찾았는지에 따른 점수",
+        "",
+        "근거를 찾지 못한 문항은 답변 프롬프트를 고쳐도 나아지기 어렵다.",
+        "",
+        *evidence_table(scores["by_evidence"]),
         "",
         "## 행동",
         "",

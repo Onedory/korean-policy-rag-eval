@@ -7,13 +7,14 @@ python -m evals.run --resume 실행ID          끊긴 곳부터 이어서 실행
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
 from app.config import ConfigError, load_embedding_config, load_env_file, load_model_config
 from evals import record
 from evals.dataset import GOLD_PATH, Item, load_items
-from evals.judge import CLAIMS_PROMPT, CRITERION_PROMPT, Judge
+from evals.judge import CLAIMS_PROMPT, CRITERION_PROMPT, RELEVANCE_PROMPT, Judge
 from evals.report import JUDGED_REPEAT, cited_texts, finish_run, read_latest, read_lines
 from rag.chunk import Chunk
 from rag.collect import SOURCES
@@ -38,7 +39,8 @@ def select_items(items: list[Item], split: str) -> list[Item]:
 
 
 def make_meta(settings: dict, answer_model: str, judge_model: str, index_meta: dict) -> dict:
-    files = [GOLD_PATH, SOURCES, PROMPT_DIR / f"answer_{settings['prompt']}.md", CRITERION_PROMPT, CLAIMS_PROMPT]
+    judge_prompts = [CRITERION_PROMPT, CLAIMS_PROMPT, RELEVANCE_PROMPT]
+    files = [GOLD_PATH, SOURCES, PROMPT_DIR / f"answer_{settings['prompt']}.md", *judge_prompts]
     meta = record.conditions(f"{settings['split']}-{settings['prompt']}", files)
     # 응답에 적힌 실제 모델 ID는 문항마다 원본 응답에 남는다.
     meta["models"] = {
@@ -55,16 +57,22 @@ def make_meta(settings: dict, answer_model: str, judge_model: str, index_meta: d
 def start_run(meta: dict, items: list[Item], base: Path) -> Path:
     folder = base / meta["run_id"]
     folder.mkdir(parents=True)
-    text = json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
-    (folder / "run.json").write_text(text, encoding="utf-8", newline="\n")
+    write_meta(folder, meta)
     for item in items:
         append(folder / "items.jsonl", item.model_dump())
     return folder
 
 
+def write_meta(folder: Path, meta: dict) -> None:
+    text = json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
+    (folder / "run.json").write_text(text, encoding="utf-8", newline="\n")
+
+
 def check_same_conditions(old: dict, new: dict) -> None:
     """조건이 바뀐 채로 이어서 실행하면 한 점수 안에 서로 다른 실험이 섞인다."""
-    changed = [key for key in ("files", "models", "settings", "packages") if old[key] != new[key]]
+    changed = [key for key in ("models", "settings", "packages") if old[key] != new[key]]
+    # 나중에 새 지표의 프롬프트가 늘어난 것은 괜찮다. 이미 쓴 파일이 바뀐 것만 막는다.
+    changed += [path for path, value in old["files"].items() if new["files"].get(path) != value]
     if changed:
         raise ValueError(f"처음 실행한 때와 조건이 달라 이어서 실행할 수 없습니다: {', '.join(changed)}")
 
@@ -114,30 +122,45 @@ def run_answers(folder: Path, items: list[Item], repeat: int, answerer: Answerer
 
 
 def run_judgments(folder: Path, items: list[Item], judge: Judge) -> None:
-    path = folder / "judgments.jsonl"
+    chunks = {row["chunk_id"]: Chunk(**row) for row in read_lines(folder / "chunks.jsonl")}
+
+    def judge_answer(item: Item, response: dict) -> dict:
+        return judge.judge(item, response["message"], cited_texts(response, chunks))
+
+    def judge_relevance(item: Item, response: dict) -> dict:
+        return judge.judge_relevance(item.question, response["message"])
+
+    run_judge_step(folder, items, "judgments", "채점", judge_answer)
+    run_judge_step(folder, items, "relevance", "관련성", judge_relevance)
+
+
+def run_judge_step(
+    folder: Path, items: list[Item], name: str, label: str, judge_one: Callable[[Item, dict], dict]
+) -> None:
+    """저장한 답변을 하나씩 채점한다. 지표마다 파일이 달라, 지표를 추가해도 앞의 채점을 다시 하지 않는다."""
+    path = folder / f"{name}.jsonl"
     done = finished(path)
     answers = read_latest(folder / "answers.jsonl")
-    chunks = {row["chunk_id"]: Chunk(**row) for row in read_lines(folder / "chunks.jsonl")}
     keys = [(item, (item.id, JUDGED_REPEAT)) for item in items]
     todo = [(item, answers[key]) for item, key in keys if key not in done and not answers[key]["error"]]
     for count, (item, answer) in enumerate(todo, 1):
         row = {"id": item.id, "repeat": JUDGED_REPEAT, "error": None}
-        response = answer["response"]
         try:
-            row |= judge.judge(item, response["message"], cited_texts(response, chunks))
-            print(f"  채점 {count}/{len(todo)} {item.id}")
+            row |= judge_one(item, answer["response"])
+            print(f"  {label} {count}/{len(todo)} {item.id}")
         except LLMError as error:
             if error.status in FATAL_STATUS:
                 raise
             row["error"] = str(error)
-            print(f"  채점 {count}/{len(todo)} {item.id} 오류: {error}")
+            print(f"  {label} {count}/{len(todo)} {item.id} 오류: {error}")
         append(path, row)
 
 
 def show_expected_calls(items: list[Item], repeat: int) -> None:
     answers = len(items) * repeat
-    criteria = sum(len(item.criteria) for item in items)
-    print(f"예상 유료 호출: 답변 {answers}회, 채점 {criteria}~{criteria + len(items)}회 (형식 오류로 다시 부르면 늘어남)")
+    # 기준마다 1회, 관련성은 답변마다 1회, 근거 충실성은 answer로 답한 것마다 1회다.
+    least = sum(len(item.criteria) for item in items) + len(items)
+    print(f"예상 유료 호출: 답변 {answers}회, 채점 {least}~{least + len(items)}회 (형식 오류로 다시 부르면 늘어남)")
 
 
 # --- 명령 ---
@@ -157,6 +180,7 @@ def execute(args: argparse.Namespace) -> Path:
     meta = make_meta(settings, answer_config.model, judge_config.model, retriever.meta)
     if old:
         check_same_conditions(old, meta)
+        write_meta(folder, old | {"files": meta["files"]})
     else:
         folder = start_run(meta, items, record.RUNS_DIR)
         show_expected_calls(items, settings["repeat"])

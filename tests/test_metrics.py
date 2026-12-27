@@ -1,7 +1,17 @@
 import pytest
 
 from evals.dataset import Item
-from evals.metrics import action_rate, average, cohen_kappa, confusion, precision, recall, reciprocal_rank, yes_rate
+from evals.metrics import (
+    action_rate,
+    average,
+    cohen_kappa,
+    confusion,
+    context_precision,
+    precision,
+    recall,
+    reciprocal_rank,
+    yes_rate,
+)
 from rag.chunk import Chunk
 
 
@@ -39,7 +49,17 @@ def test_reciprocal_rank_uses_first_evidence(chunks, expected):
     assert reciprocal_rank(make_item(("a", "14일 이내에 제출")), chunks) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    ("chunks", "expected"),
+    [([A, B, OTHER], 1.0), ([A, OTHER, B], (1 + 2 / 3) / 2), ([OTHER, A], 1 / 2), ([OTHER], 0.0)],
+)
+def test_context_precision_rewards_evidence_on_top(chunks, expected):
+    item = make_item(("a", "14일 이내에 제출"), ("b", "50세 240일"))
+    assert context_precision(item, chunks) == pytest.approx(expected)
+
+
 def test_item_without_evidence_is_not_scored():
+    assert context_precision(make_item(), [A]) is None
     assert recall(make_item(), [A]) is None
     assert reciprocal_rank(make_item(), [A]) is None
 

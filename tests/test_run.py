@@ -69,6 +69,7 @@ class FakeJudge:
     def __init__(self, error=None):
         self.error = error
         self.calls = []
+        self.relevance_calls = []
 
     def judge(self, item, message, cited):
         self.calls.append((item.id, cited))
@@ -81,6 +82,14 @@ class FakeJudge:
             "claims": claims if cited else None,
             "llm_responses": [],
         }
+
+    def judge_relevance(self, question, message):
+        """질문 2의 답만 질문과 맞지 않는다고 본다."""
+        if self.error:
+            raise self.error
+        self.relevance_calls.append(question)
+        verdict = "아니오" if question == "질문 2" else "예"
+        return {"quote": "", "reason": "딴소리", "verdict": verdict, "llm_responses": []}
 
 
 @pytest.fixture
@@ -107,6 +116,8 @@ def test_scores_match_hand_calculation(folder):
     assert scores["total"]["recall"] == 1.0  # 근거가 있는 두 문항만
     assert scores["total"]["criteria_rate"] == 0.5
     assert (scores["total"]["support_rate"], scores["total"]["support_count"]) == (0.5, 1)  # answer로 답한 1개만
+    assert scores["total"]["context_precision"] == 1.0
+    assert scores["total"]["relevance_rate"] == pytest.approx(2 / 3)
     assert scores["actions"]["over_refusal"] == 0.5
     assert scores["type_mean"]["action_accuracy"] == pytest.approx((0.5 + 1.0) / 2)
     assert scores["by_type"]["summary"]["action_accuracy"] is None
@@ -128,7 +139,28 @@ def test_resume_calls_only_what_is_left(folder):
     assert scores_of(folder)["answer_errors"] == 0
 
     answerer, judge = execute(folder)
+    assert answerer.asked == judge.calls == judge.relevance_calls == []
+
+
+def test_new_metric_reuses_old_answers_and_judgments(folder):
+    """관련성 지표가 없던 때의 기록에는 관련성만 새로 채점한다."""
+    execute(folder)
+    (folder / "relevance.jsonl").unlink()
+    assert scores_of(folder)["total"]["relevance_rate"] is None
+    answerer, judge = execute(folder)
     assert answerer.asked == judge.calls == []
+    assert len(judge.relevance_calls) == 3
+
+
+def test_scores_are_split_by_retrieval_result(folder):
+    execute(folder)
+    rows = rp.load_run(folder)[2]
+    rows[1]["recall"] = 0.0
+    groups = rp.build_scores(rows)["by_evidence"]
+    assert [group["count"] for group in groups.values()] == [1, 0, 1]  # 근거가 없는 ambiguous는 빠진다
+    assert groups["근거를 모두 찾음"]["action_accuracy"] == 1.0
+    assert groups["하나도 못 찾음"]["action_accuracy"] == 0.0
+    assert "검색이 근거를 하나도 찾지 못함" in rp.find_failures(rows[1])
 
 
 def test_judge_error_is_counted_and_retried(folder):
@@ -170,12 +202,20 @@ def test_resume_is_refused_when_conditions_change():
     with pytest.raises(ValueError, match="models"):
         r.check_same_conditions(old, r.make_meta(settings, "다른 모델", "jud", INDEX_META))
 
+    # 새 지표의 프롬프트가 늘어난 것은 괜찮고, 이미 쓴 파일이 바뀌면 안 된다.
+    new = r.make_meta(settings, "ans", "jud", INDEX_META)
+    fewer = old | {"files": {k: v for k, v in old["files"].items() if "relevance" not in k}}
+    r.check_same_conditions(fewer, new)
+    with pytest.raises(ValueError, match="gold.jsonl"):
+        r.check_same_conditions(old, new | {"files": new["files"] | {"data/gold/gold.jsonl": "바뀜"}})
+
 
 def test_replay_gives_same_scores_without_index(folder, tmp_path, capsys):
     execute(folder)
     path = rp.finish_run(folder, tmp_path)
     text = path.read_text(encoding="utf-8")
     assert "행동: answer → insufficient" in text and "기준 미충족: 기준 2" in text and "근거 없는 주장: 주장 아니오" in text
+    assert "질문과 맞지 않음: 딴소리" in text
     assert rp.replay(folder)
 
     scores = json.loads((folder / "scores.json").read_text(encoding="utf-8"))
