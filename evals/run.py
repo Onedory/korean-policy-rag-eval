@@ -1,6 +1,6 @@
 """답변 생성, 채점, 요약 리포트를 명령 하나로 실행한다.
 
-python -m evals.run --split dev --prompt v1
+python -m evals.run --split dev --search v1 --prompt v1
 python -m evals.run --resume 실행ID          끊긴 곳부터 이어서 실행한다. 끝난 문항은 다시 부르지 않는다
 """
 
@@ -18,9 +18,9 @@ from evals.judge import CLAIMS_PROMPT, CRITERION_PROMPT, RELEVANCE_PROMPT, Judge
 from evals.report import JUDGED_REPEAT, cited_texts, finish_run, read_latest, read_lines
 from rag.chunk import Chunk
 from rag.collect import SOURCES
-from rag.generate import PROMPT_DIR, Answerer
+from rag.generate import PROMPT_DIR, SEARCH_TOP_K, Answerer, make_retriever
 from rag.llm import LLMClient, LLMError
-from rag.retrieve import TOP_K, Retriever
+from rag.retrieve import Retriever
 
 # Key나 주소가 틀리면 나머지 문항도 모두 실패하므로 바로 멈춘다.
 FATAL_STATUS = (401, 403, 404)
@@ -40,8 +40,9 @@ def select_items(items: list[Item], split: str) -> list[Item]:
 
 def make_meta(settings: dict, answer_model: str, judge_model: str, index_meta: dict) -> dict:
     judge_prompts = [CRITERION_PROMPT, CLAIMS_PROMPT, RELEVANCE_PROMPT]
-    files = [GOLD_PATH, SOURCES, PROMPT_DIR / f"answer_{settings['prompt']}.md", *judge_prompts]
-    meta = record.conditions(f"{settings['split']}-{settings['prompt']}", files)
+    search_prompts = [PROMPT_DIR / "search_toc.md"] if settings["search"] == "v2" else []
+    files = [GOLD_PATH, SOURCES, PROMPT_DIR / f"answer_{settings['prompt']}.md", *search_prompts, *judge_prompts]
+    meta = record.conditions(f"{settings['split']}-search_{settings['search']}-prompt_{settings['prompt']}", files)
     # 응답에 적힌 실제 모델 ID는 문항마다 원본 응답에 남는다.
     meta["models"] = {
         "answer": answer_model,
@@ -50,7 +51,8 @@ def make_meta(settings: dict, answer_model: str, judge_model: str, index_meta: d
         "embedding_revision": index_meta["revision"],
     }
     # temperature, seed, 추론 강도는 지원을 확인하지 못해 보내지 않았다는 뜻으로 null을 적는다.
-    meta["settings"] = {**settings, "top_k": TOP_K, "temperature": None, "seed": None, "reasoning_effort": None}
+    fixed = {"temperature": None, "seed": None, "reasoning_effort": None}
+    meta["settings"] = {**settings, "top_k": SEARCH_TOP_K[settings["search"]], **fixed}
     return meta
 
 
@@ -116,6 +118,7 @@ def run_answers(folder: Path, items: list[Item], repeat: int, answerer: Answerer
             "hits": [{"chunk_id": hit.chunk.chunk_id, "score": round(hit.score, 6)} for hit in result.hits],
             "rejections": result.rejections,
             "llm_responses": result.llm_responses,
+            "search_responses": result.search_responses,
         }
         append(path, row)
         print(f"  답변 {count}/{len(todo)} {item.id} {item.expected_action} → {result.response.action}")
@@ -156,23 +159,24 @@ def run_judge_step(
         append(path, row)
 
 
-def show_expected_calls(items: list[Item], repeat: int) -> None:
-    answers = len(items) * repeat
+def show_expected_calls(items: list[Item], repeat: int, search: str) -> None:
+    # 검색 v2는 목차에서 절을 고르느라 답변마다 한 번 더 부른다.
+    answers = len(items) * repeat * (2 if search == "v2" else 1)
     # 기준마다 1회, 관련성은 답변마다 1회, 근거 충실성은 answer로 답한 것마다 1회다.
     least = sum(len(item.criteria) for item in items) + len(items)
-    print(f"예상 유료 호출: 답변 {answers}회, 채점 {least}~{least + len(items)}회 (형식 오류로 다시 부르면 늘어남)")
+    print(f"예상 유료 호출: 검색과 답변 {answers}회, 채점 {least}~{least + len(items)}회 (형식 오류로 다시 부르면 늘어남)")
 
 
 # --- 명령 ---
 
 
 def execute(args: argparse.Namespace) -> Path:
-    settings = {"split": args.split, "prompt": args.prompt, "repeat": args.repeat}
+    settings = {"split": args.split, "search": args.search, "prompt": args.prompt, "repeat": args.repeat}
     old = None
     if args.resume:
         folder = record.RUNS_DIR / args.resume
         old = json.loads((folder / "run.json").read_text(encoding="utf-8"))
-        settings = {key: old["settings"][key] for key in settings}
+        settings = {key: old["settings"].get(key, value) for key, value in settings.items()}
 
     items = select_items(load_items(GOLD_PATH), settings["split"])
     answer_config, judge_config = load_model_config("ANSWER"), load_model_config("JUDGE")
@@ -183,11 +187,13 @@ def execute(args: argparse.Namespace) -> Path:
         write_meta(folder, old | {"files": meta["files"]})
     else:
         folder = start_run(meta, items, record.RUNS_DIR)
-        show_expected_calls(items, settings["repeat"])
+        show_expected_calls(items, settings["repeat"], settings["search"])
 
     print("실행 ID:", folder.name)
     try:
-        run_answers(folder, items, settings["repeat"], Answerer(retriever, LLMClient(answer_config), settings["prompt"]))
+        client = LLMClient(answer_config)
+        searcher = make_retriever(settings["search"], retriever, client)
+        run_answers(folder, items, settings["repeat"], Answerer(searcher, client, settings["prompt"]))
         run_judgments(folder, items, Judge(LLMClient(judge_config)))
     except (KeyboardInterrupt, LLMError):
         print(f"\n중단됐습니다. 이어서 하려면: python -m evals.run --resume {folder.name}")
@@ -200,6 +206,7 @@ def main() -> int:
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--split", choices=["dev", "test", "all"])
     target.add_argument("--resume", metavar="실행ID")
+    parser.add_argument("--search", choices=list(SEARCH_TOP_K), default="v1", help="v1: 임베딩, v2: 목차")
     parser.add_argument("--prompt", default="v1", help="answer_<이름>.md의 이름")
     parser.add_argument("--repeat", type=int, default=1, help="문항마다 답변을 만드는 횟수")
     args = parser.parse_args()

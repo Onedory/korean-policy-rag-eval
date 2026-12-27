@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict
 
 from app.schemas import Action, AskResponse, Citation, Meta
 from rag.llm import LLMClient
-from rag.retrieve import Hit, Retriever
+from rag.retrieve import TOP_K, Hit, Retriever
+from rag.toc import TOC_TOP_K, TocRetriever
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +47,25 @@ class AnswerResult:
     response: AskResponse
     hits: list[Hit]
     llm_responses: list[dict] = field(default_factory=list)
+    search_responses: list[dict] = field(default_factory=list)
     # 인용 검사에 걸린 이유. 2개면 insufficient로 대체된 것이다.
     rejections: list[str] = field(default_factory=list)
 
 
+def make_retriever(version: str, retriever: Retriever, client: LLMClient) -> Retriever | TocRetriever:
+    """v1은 임베딩 검색 상위 5개, v2는 목차에서 고른 절을 앞에 둔 상위 10개다."""
+    if version == "v1":
+        return retriever
+    if version == "v2":
+        return TocRetriever(retriever, client, (PROMPT_DIR / "search_toc.md").read_text(encoding="utf-8"))
+    raise ValueError(f"없는 검색 버전입니다: {version}")
+
+
+SEARCH_TOP_K = {"v1": TOP_K, "v2": TOC_TOP_K}
+
+
 class Answerer:
-    def __init__(self, retriever: Retriever, client: LLMClient, prompt_version: str):
+    def __init__(self, retriever: Retriever | TocRetriever, client: LLMClient, prompt_version: str):
         self._retriever = retriever
         self._client = client
         self._prompt_version = prompt_version
@@ -60,7 +74,8 @@ class Answerer:
     def answer(self, question: str) -> AnswerResult:
         """모델 호출 오류(LLMError)는 여기서 숨기지 않고 그대로 올려 보낸다."""
         start = time.perf_counter()
-        hits = self._retriever.search(question)
+        found = self._retriever.find(question)
+        hits = found.hits
         messages = build_messages(self._system_prompt, question, hits)
 
         llm_responses, rejections = [], []
@@ -80,7 +95,7 @@ class Answerer:
             draft = Draft(action="insufficient", message=FALLBACK_MESSAGE, missing_info=[], citations=[])
         latency_ms = round((time.perf_counter() - start) * 1000)
         meta = Meta(model=model, prompt_version=self._prompt_version, latency_ms=latency_ms)
-        return AnswerResult(build_response(draft, hits, meta), hits, llm_responses, rejections)
+        return AnswerResult(build_response(draft, hits, meta), hits, llm_responses, found.llm_responses, rejections)
 
 
 def build_messages(system_prompt: str, question: str, hits: list[Hit]) -> list[dict]:

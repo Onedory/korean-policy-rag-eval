@@ -10,7 +10,7 @@ from app.config import ModelConfig
 from rag.chunk import Chunk
 from rag.generate import FALLBACK_MESSAGE, Answerer
 from rag.llm import LLMClient, LLMError
-from rag.retrieve import Hit
+from rag.retrieve import Hit, SearchResult
 
 CHUNKS = [
     Chunk("a#01", "a", "이주비", "이주비의 신청", "이주비 > 이주비의 신청\n- 14일 이내에\n제출해야 합니다.", "url-a", "2026-11-30"),
@@ -19,8 +19,8 @@ CHUNKS = [
 
 
 class FakeRetriever:
-    def search(self, question):
-        return [Hit(chunk, 0.5) for chunk in CHUNKS]
+    def find(self, question):
+        return SearchResult([Hit(chunk, 0.5) for chunk in CHUNKS], [{"model": "search"}])
 
 
 def draft(action="answer", message="14일 안에 내세요.", missing=(), citations=(("a#01", "14일 이내에 제출해야 합니다."),)):
@@ -65,6 +65,7 @@ def test_answer_fills_source_from_chunk():
     assert response.as_of == "2026-11-30"
     assert (response.meta.model, response.meta.prompt_version) == ("served", "v1")
     assert (len(result.hits), len(result.llm_responses), result.rejections) == (2, 1, [])
+    assert result.search_responses == [{"model": "search"}]
 
     system, user = requests[0]["messages"]
     assert "insufficient" in system["content"]

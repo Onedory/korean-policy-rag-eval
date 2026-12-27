@@ -7,7 +7,7 @@ python -m rag.retrieve "질문" --compare    COMPARE_EMBEDDING_MODEL로 검색
 import argparse
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.config import ConfigError, load_embedding_config, load_env_file
 from rag.chunk import Chunk
@@ -20,6 +20,13 @@ TOP_K = 5
 class Hit:
     chunk: Chunk
     score: float
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    hits: list[Hit]
+    # 검색에 LLM을 썼으면 비용을 계산할 수 있게 원본 응답을 남긴다.
+    llm_responses: list[dict] = field(default_factory=list)
 
 
 class Retriever:
@@ -37,6 +44,13 @@ class Retriever:
     def meta(self) -> dict:
         """색인을 만든 모델의 이름, 리비전, 프롬프트."""
         return self._index.meta
+
+    @property
+    def chunks(self) -> list[Chunk]:
+        return self._index.chunks
+
+    def find(self, question: str) -> SearchResult:
+        return SearchResult(self.search(question))
 
     def search(self, question: str, k: int = TOP_K) -> list[Hit]:
         chunks = self._index.chunks

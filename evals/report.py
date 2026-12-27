@@ -168,9 +168,10 @@ def summary_line(name: str, score: dict) -> str:
     return f"| {name} | {score['count']} | {cells} | {score['support_count']} |"
 
 
-def summary_table(scores: dict) -> list[str]:
+def summary_table(scores: dict, k: int) -> list[str]:
     return [
-        "| 구분 | 답변 수 | 행동 정확도 | Recall@5 | Context Precision@5 | 수용기준 충족률 | 근거 충실성 | 질문 관련성 | 충실성 대상 |",
+        f"| 구분 | 답변 수 | 행동 정확도 | Recall@{k} | Context Precision@{k} "
+        "| 수용기준 충족률 | 근거 충실성 | 질문 관련성 | 충실성 대상 |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         summary_line("**전체**", scores["total"]),
         *[summary_line(kind, score) for kind, score in scores["by_type"].items()],
@@ -227,7 +228,8 @@ def write_report(meta: dict, scores: dict, rows: list[dict]) -> str:
     lines = [
         f"# 평가 결과: {meta['run_id']}",
         "",
-        f"- 문항: {settings['split']}, 프롬프트: {settings['prompt']}, 반복: {settings['repeat']}회",
+        f"- 문항: {settings['split']}, 검색: {settings.get('search', 'v1')}, 프롬프트: {settings['prompt']}, "
+        f"반복: {settings['repeat']}회",
         f"- 답변 모델: {models['answer']}, Judge: {models['judge']}, 임베딩: {models['embedding']}",
         f"- 답변 오류 {scores['answer_errors']}건, 채점 오류 {scores['judge_errors']}건. 오류는 점수에서 빠져 있다.",
         f"- 인용 검사에 두 번 걸려 insufficient로 바꾼 답변: {scores['replaced']}건",
@@ -237,7 +239,7 @@ def write_report(meta: dict, scores: dict, rows: list[dict]) -> str:
         "",
         "## 요약",
         "",
-        *summary_table(scores),
+        *summary_table(scores, settings["top_k"]),
         "",
         f"유형별 점수의 평균: 행동 정확도 {show(scores['type_mean']['action_accuracy'])}, "
         f"수용기준 충족률 {show(scores['type_mean']['criteria_rate'])}",

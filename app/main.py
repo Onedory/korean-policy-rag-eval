@@ -11,13 +11,14 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 
 from app.config import load_embedding_config, load_env_file, load_model_config
 from app.schemas import AskRequest, AskResponse
-from rag.generate import Answerer
+from rag.generate import Answerer, make_retriever
 from rag.llm import LLMClient, LLMError
 from rag.retrieve import Retriever
 
 logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "v1"
+SEARCH_VERSION = "v1"
 
 
 @asynccontextmanager
@@ -25,7 +26,8 @@ async def lifespan(app: FastAPI):
     # 임베딩 모델은 불러오는 데 오래 걸려 서버를 켤 때 한 번만 준비한다.
     load_env_file()
     retriever = Retriever.load(load_embedding_config().model)
-    app.state.answerer = Answerer(retriever, LLMClient(load_model_config("ANSWER")), PROMPT_VERSION)
+    client = LLMClient(load_model_config("ANSWER"))
+    app.state.answerer = Answerer(make_retriever(SEARCH_VERSION, retriever, client), client, PROMPT_VERSION)
     yield
 
 

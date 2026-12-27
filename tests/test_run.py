@@ -94,7 +94,7 @@ class FakeJudge:
 
 @pytest.fixture
 def folder(tmp_path):
-    meta = r.make_meta({"split": "dev", "prompt": "v1", "repeat": 1}, "ans", "jud", INDEX_META)
+    meta = r.make_meta({"split": "dev", "search": "v1", "prompt": "v1", "repeat": 1}, "ans", "jud", INDEX_META)
     return r.start_run(meta, ITEMS, tmp_path / "runs")
 
 
@@ -179,7 +179,7 @@ def test_wrong_key_stops_immediately(folder):
 
 
 def test_repeats_are_answered_but_judged_once(tmp_path):
-    meta = r.make_meta({"split": "dev", "prompt": "v1", "repeat": 3}, "ans", "jud", INDEX_META)
+    meta = r.make_meta({"split": "dev", "search": "v1", "prompt": "v1", "repeat": 3}, "ans", "jud", INDEX_META)
     folder = r.start_run(meta, ITEMS, tmp_path)
     answerer, judge = execute(folder, repeat=3)
     assert (len(answerer.asked), len(judge.calls)) == (9, 3)
@@ -195,8 +195,17 @@ def test_test_split_and_unreviewed_items_are_refused():
         r.select_items([make_item(1, reviewed=False)], "dev")
 
 
+def test_search_version_is_recorded():
+    settings = {"split": "dev", "search": "v2", "prompt": "v1", "repeat": 1}
+    meta = r.make_meta(settings, "ans", "jud", INDEX_META)
+    assert meta["settings"]["top_k"] == 10 and "prompts/search_toc.md" in meta["files"]
+    assert "search_v2" in meta["run_id"]
+    old = r.make_meta({**settings, "search": "v1"}, "ans", "jud", INDEX_META)
+    assert old["settings"]["top_k"] == 5 and "prompts/search_toc.md" not in old["files"]
+
+
 def test_resume_is_refused_when_conditions_change():
-    settings = {"split": "dev", "prompt": "v1", "repeat": 1}
+    settings = {"split": "dev", "search": "v1", "prompt": "v1", "repeat": 1}
     old = r.make_meta(settings, "ans", "jud", INDEX_META)
     r.check_same_conditions(old, r.make_meta(settings, "ans", "jud", INDEX_META))
     with pytest.raises(ValueError, match="models"):
