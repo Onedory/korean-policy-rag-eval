@@ -265,3 +265,9 @@ def test_agreement_uses_matching_verdicts(folder, monkeypatch, tmp_path):
     labels[0]["human"] = "아니오" if labels[0]["human"] == "예" else "예"
     text = h.write_agreement("tune", h.compare_with_judge(labels))
     assert "| 전체 | 7/8 |" in text and "다르게 판정한 1건" in text
+
+
+def test_resume_command_uses_running_python(monkeypatch):
+    monkeypatch.setattr("sys.executable", str(r.record.ROOT / ".venv" / "Scripts" / "python.exe"))
+    command = r.resume_command("실행1").replace("\\", "/")
+    assert command == ".venv/Scripts/python.exe -m evals.run --resume 실행1"

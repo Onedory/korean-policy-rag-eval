@@ -167,6 +167,13 @@ def show_expected_calls(items: list[Item], repeat: int, search: str) -> None:
     print(f"예상 유료 호출: 검색과 답변 {answers}회, 채점 {least}~{least + len(items)}회 (형식 오류로 다시 부르면 늘어남)")
 
 
+def resume_command(run_id: str) -> str:
+    """그대로 복사해 쓸 수 있게, 지금 실행 중인 가상환경의 파이썬 경로를 넣는다."""
+    python = Path(sys.executable)
+    name = python.relative_to(record.ROOT) if python.is_relative_to(record.ROOT) else "python"
+    return f"{name} -m evals.run --resume {run_id}"
+
+
 # --- 명령 ---
 
 
@@ -196,7 +203,7 @@ def execute(args: argparse.Namespace) -> Path:
         run_answers(folder, items, settings["repeat"], Answerer(searcher, client, settings["prompt"]))
         run_judgments(folder, items, Judge(LLMClient(judge_config)))
     except (KeyboardInterrupt, LLMError):
-        print(f"\n중단됐습니다. 이어서 하려면: python -m evals.run --resume {folder.name}")
+        print("\n중단됐습니다. 이어서 하려면:", resume_command(folder.name))
         raise
     return finish_run(folder)
 
@@ -223,7 +230,7 @@ def main() -> int:
     print("전체 리포트:", path.relative_to(record.ROOT).as_posix())
     scores = json.loads((record.RUNS_DIR / path.stem / "scores.json").read_text(encoding="utf-8"))
     if scores["answer_errors"] or scores["judge_errors"]:
-        print(f"오류로 빠진 문항이 있습니다. 마저 하려면: python -m evals.run --resume {path.stem}")
+        print("오류로 빠진 문항이 있습니다. 마저 하려면:", resume_command(path.stem))
         return 1
     return 0
 

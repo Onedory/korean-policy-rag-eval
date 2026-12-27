@@ -138,12 +138,39 @@ def test_busy_server_gives_up_after_waiting():
     assert error.value.status == 503 and len(requests) == 3
 
 
-def test_cut_output_is_retried_with_longer_limit():
-    cut = {"model": "m", "choices": [{"message": {"content": '{"mess'}, "finish_reason": "length"}]}
-    client, requests = make_client(httpx.Response(200, json=cut), completion('{"message": "a"}'))
-    assert client.ask(MESSAGES, Reply).parsed.message == "a"
-    assert "max_tokens" not in json.loads(requests[0].content)
-    assert json.loads(requests[1].content)["max_tokens"] == 8000
+def stream(*chunks) -> httpx.Response:
+    lines = [f"data: {json.dumps(chunk, ensure_ascii=False)}" for chunk in chunks] + ["data: [DONE]"]
+    return httpx.Response(200, content="\n\n".join(lines).encode(), headers={"content-type": "text/event-stream"})
+
+
+def test_cut_output_is_retried_with_stream():
+    cut = {
+        "model": "m",
+        "choices": [{"message": {"content": '{"mess'}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+    }
+    long_reply = stream(
+        {"model": "m", "choices": [{"delta": {"role": "assistant", "content": ""}}]},
+        {"model": "m", "choices": [{"delta": {"content": '{"message": "반가'}}]},
+        {"model": "m", "choices": [{"delta": {"content": '워요"}'}, "finish_reason": "stop"}]},
+        {"model": "m", "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 30}},
+    )
+    client, requests = make_client(httpx.Response(200, json=cut), long_reply)
+    result = client.ask(MESSAGES, Reply)
+
+    assert result.parsed.message == "반가워요"
+    assert (result.model, result.input_tokens, result.output_tokens) == ("m", 20, 35)
+    first, second = [json.loads(request.content) for request in requests]
+    assert "stream" not in first and "max_tokens" not in first
+    assert second["stream"] is True and second["max_tokens"] == 8000
+
+
+def test_broken_stream_is_not_accepted():
+    cut = {"model": "m", "choices": [{"message": {"content": "{"}, "finish_reason": "length"}]}
+    half = stream({"model": "m", "choices": [{"delta": {"content": '{"message": "a'}}]})
+    client, _ = make_client(httpx.Response(200, json=cut), half)
+    with pytest.raises(LLMOutputError, match="length, None"):
+        client.ask(MESSAGES, Reply)
 
 
 def test_format_error_tells_why_output_ended():

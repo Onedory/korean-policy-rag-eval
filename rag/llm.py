@@ -18,8 +18,9 @@ MAX_ATTEMPTS = 2
 # 서버가 잠시 바쁠 때 나는 오류. 잠깐 기다렸다가 다시 부르면 대부분 풀린다.
 BUSY_STATUS = (429, 502, 503, 504)
 WAIT_SECONDS = (2, 6)
-# 출력이 길어 중간에 잘렸을 때, 다시 부르면서 요청하는 길이
-LONG_OUTPUT_TOKENS = 8000
+# 출력이 길어 중간에 잘렸을 때 다시 부르는 설정.
+# 엘리스는 한 번에 받는 응답을 2000토큰으로 제한해, 더 길게 받으려면 스트리밍으로 요청해야 한다.
+LONG_OUTPUT = {"max_tokens": 8000, "stream": True, "stream_options": {"include_usage": True}}
 # 추론 모델은 답하기 전에 오래 생각할 수 있어 넉넉하게 둔다.
 TIMEOUT_SECONDS = 120
 
@@ -93,7 +94,7 @@ class LLMClient:
                 return LLMResult(schema.model_validate_json(remove_code_block(get_content(body))), responses)
             except ValidationError:
                 if stop_reason(body) == "length":
-                    payload = payload | {"max_tokens": LONG_OUTPUT_TOKENS}
+                    payload = payload | LONG_OUTPUT
         reasons = ", ".join(str(stop_reason(body)) for body in responses)
         raise LLMOutputError(f"출력이 {MAX_ATTEMPTS}번 모두 {schema.__name__} 형식과 달랐습니다. 끝난 이유: {reasons}")
 
@@ -117,7 +118,7 @@ class LLMClient:
         try:
             body = response.json()
         except ValueError:
-            body = None
+            body = join_stream(response.text)
         if not isinstance(body, dict):
             raise LLMError("응답이 JSON 객체가 아닙니다. BASE_URL을 확인하세요.")
         return body
@@ -143,6 +144,26 @@ def build_payload(model: str, messages: list[dict], schema: type[BaseModel], use
     instruction = "다음 JSON Schema에 맞는 JSON만 출력하세요. 설명과 코드 블록은 쓰지 마세요.\n"
     instruction += json.dumps(json_schema, ensure_ascii=False)
     return {"model": model, "messages": [{"role": "system", "content": instruction}, *messages]}
+
+
+def join_stream(text: str) -> dict | None:
+    """스트리밍으로 나뉘어 온 조각을 한 번에 받은 응답과 같은 모양으로 합친다."""
+    content, reason, model, usage = "", None, None, None
+    lines = [line.removeprefix("data:").strip() for line in text.splitlines() if line.startswith("data:")]
+    try:
+        chunks = [json.loads(line) for line in lines if line != "[DONE]"]
+    except ValueError:
+        return None
+    for chunk in chunks:
+        model = chunk.get("model") or model
+        # 사용량은 choices가 빈 마지막 조각에 들어 있다.
+        usage = chunk.get("usage") or usage
+        for choice in chunk.get("choices") or []:
+            content += (choice.get("delta") or {}).get("content") or ""
+            reason = choice.get("finish_reason") or reason
+    if not chunks:
+        return None
+    return {"model": model, "choices": [{"message": {"content": content}, "finish_reason": reason}], "usage": usage}
 
 
 def get_content(body: dict) -> str:
