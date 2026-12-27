@@ -1,0 +1,19 @@
+{
+  "run_id": "judge-repeat-20261227-192040",
+  "started_at": "2026-12-27T19:20:40+09:00",
+  "git_commit": "7630d71d0636193a61abeb932985b24a784d92a4",
+  "uncommitted_changes": true,
+  "files": {
+    "prompts/judge_criterion.md": "e4956f55c8deb5eb8bd7bb44f7d0e47b328b11625fee3b33262b55e64fa2a6d4"
+  },
+  "packages": {
+    "sentence-transformers": "6.3.0",
+    "transformers": "5.27.1",
+    "torch": "2.16.0",
+    "faiss-cpu": "1.16.1",
+    "numpy": "2.4.6"
+  },
+  "models": {
+    "judge": "claude-sonnet-5-6"
+  }
+}
