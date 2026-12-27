@@ -88,7 +88,7 @@ class LLMClient:
         payload = build_payload(self.config.model, messages, schema, use_schema)
         responses = []
         for _ in range(MAX_ATTEMPTS):
-            body = self._request("POST", "/chat/completions", payload)
+            body = self._complete(payload)
             responses.append(body)
             try:
                 return LLMResult(schema.model_validate_json(remove_code_block(get_content(body))), responses)
@@ -97,6 +97,16 @@ class LLMClient:
                     payload = payload | LONG_OUTPUT
         reasons = ", ".join(str(stop_reason(body)) for body in responses)
         raise LLMOutputError(f"출력이 {MAX_ATTEMPTS}번 모두 {schema.__name__} 형식과 달랐습니다. 끝난 이유: {reasons}")
+
+    def _complete(self, payload: dict) -> dict:
+        try:
+            return self._request("POST", "/chat/completions", payload)
+        except LLMError as error:
+            # 출력 길이를 정하는 이름이 모델마다 다르다. 모델 이름으로 가르지 않고, 서버가 알려 준 이름으로 바꾼다.
+            if error.status != 400 or "max_tokens" not in payload or "max_completion_tokens" not in str(error):
+                raise
+        renamed = {key: value for key, value in payload.items() if key != "max_tokens"}
+        return self._request("POST", "/chat/completions", renamed | {"max_completion_tokens": payload["max_tokens"]})
 
     def _send(self, method: str, path: str, payload: dict | None) -> httpx.Response:
         try:

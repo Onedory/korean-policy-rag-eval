@@ -178,3 +178,13 @@ def test_format_error_tells_why_output_ended():
     client, _ = make_client(*[httpx.Response(200, json=cut)] * 2)
     with pytest.raises(LLMOutputError, match="length, length"):
         client.ask(MESSAGES, Reply)
+
+
+def test_output_limit_name_follows_server():
+    cut = {"model": "m", "choices": [{"message": {"content": "{"}, "finish_reason": "length"}]}
+    refused = httpx.Response(400, text="Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.")
+    reply = stream({"model": "m", "choices": [{"delta": {"content": '{"message": "a"}'}, "finish_reason": "stop"}]})
+    client, requests = make_client(httpx.Response(200, json=cut), refused, reply)
+    assert client.ask(MESSAGES, Reply).parsed.message == "a"
+    sent = json.loads(requests[2].content)
+    assert sent["max_completion_tokens"] == 8000 and "max_tokens" not in sent
