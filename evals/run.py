@@ -14,6 +14,7 @@ from pathlib import Path
 from app.config import ConfigError, load_embedding_config, load_env_file, load_model_config
 from evals import record
 from evals.dataset import GOLD_PATH, Item, load_items
+from evals.freeze import check_frozen
 from evals.judge import CLAIMS_PROMPT, CRITERION_PROMPT, RELEVANCE_PROMPT, Judge
 from evals.report import JUDGED_REPEAT, cited_texts, finish_run, read_latest, read_lines
 from rag.chunk import Chunk
@@ -30,9 +31,7 @@ FATAL_STATUS = (401, 403, 404)
 
 
 def select_items(items: list[Item], split: str) -> list[Item]:
-    if split != "dev":
-        raise ValueError("아직 고정하지 않아 Test를 실행할 수 없습니다. evals.freeze로 고정한 뒤에 실행합니다.")
-    chosen = [item for item in items if item.split == split]
+    chosen = [item for item in items if split in (item.split, "all")]
     if waiting := [item.id for item in chosen if not item.reviewed]:
         raise ValueError(f"검수하지 않은 문항이 있습니다: {', '.join(waiting)}")
     return chosen
@@ -189,6 +188,8 @@ def execute(args: argparse.Namespace) -> Path:
     answer_config, judge_config = load_model_config("ANSWER"), load_model_config("JUDGE")
     retriever = Retriever.load(load_embedding_config().model)
     meta = make_meta(settings, answer_config.model, judge_config.model, retriever.meta)
+    if settings["split"] != "dev":
+        check_frozen(meta)
     if old:
         check_same_conditions(old, meta)
         write_meta(folder, old | {"files": meta["files"]})

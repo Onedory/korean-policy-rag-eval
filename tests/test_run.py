@@ -187,10 +187,10 @@ def test_repeats_are_answered_but_judged_once(tmp_path):
     assert (scores["total"]["count"], scores["judge_errors"]) == (9, 0)
 
 
-def test_test_split_and_unreviewed_items_are_refused():
-    for split in ("test", "all"):
-        with pytest.raises(ValueError, match="고정"):
-            r.select_items(ITEMS, split)
+def test_split_selection_needs_reviewed_items():
+    items = [make_item(1), make_item(2, split="test")]
+    assert [item.id for item in r.select_items(items, "test")] == ["G002"]
+    assert len(r.select_items(items, "all")) == 2
     with pytest.raises(ValueError, match="G001"):
         r.select_items([make_item(1, reviewed=False)], "dev")
 
