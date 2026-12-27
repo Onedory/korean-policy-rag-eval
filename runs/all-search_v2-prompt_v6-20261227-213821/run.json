@@ -1,0 +1,39 @@
+{
+  "run_id": "all-search_v2-prompt_v6-20261227-213821",
+  "started_at": "2026-12-27T21:38:21+09:00",
+  "git_commit": "f0fbdf95d07f9978fead1af424d8033ff1aa3259",
+  "uncommitted_changes": false,
+  "files": {
+    "data/gold/gold.jsonl": "e7afedb4e881a7c1b15b8b57cdb2b3023343112fe4f0a6b346341f828250803c",
+    "data/gold/test2.jsonl": "0e2f8bf80845d1dc857fd79128db40a8fdd334ffb33513490bf229a57c2ddb9a",
+    "data/sources.csv": "b7c869b98eddca250acb0d076adf342a8ac0d0e53e294bcf493571ffb10319f1",
+    "prompts/answer_v6.md": "b7522eb6a58c98908fcad1e3ac7f5bdd9e09bda250c5432fb602d12615c7f100",
+    "prompts/search_toc.md": "7cf346a145b1c105f145801edeb6875b17f73651efe5822d134ab0100d09b6b9",
+    "prompts/judge_criterion.md": "e4956f55c8deb5eb8bd7bb44f7d0e47b328b11625fee3b33262b55e64fa2a6d4",
+    "prompts/judge_claims.md": "e255297cfb4fd057589e6f8dac4bcd9089ea67b9562fd6357d835cdfc91892d0",
+    "prompts/judge_relevance.md": "a027d894962212e7a914d1d7822d4a96a065c2f0010e45134abfc873fbc75525"
+  },
+  "packages": {
+    "sentence-transformers": "6.3.0",
+    "transformers": "5.27.1",
+    "torch": "2.16.0",
+    "faiss-cpu": "1.16.1",
+    "numpy": "2.4.6"
+  },
+  "models": {
+    "answer": "gpt-6.1-terra",
+    "judge": "claude-sonnet-5-6",
+    "embedding": "dragonkue/snowflake-arctic-embed-l-v2.0-ko",
+    "embedding_revision": "55ec6e9358a56d56af759bc8372e970caf8c305f"
+  },
+  "settings": {
+    "split": "all",
+    "search": "v2",
+    "prompt": "v6",
+    "repeat": 1,
+    "top_k": 10,
+    "temperature": null,
+    "seed": null,
+    "reasoning_effort": null
+  }
+}
