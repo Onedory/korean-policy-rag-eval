@@ -1,0 +1,190 @@
+{
+  "total": {
+    "count": 30,
+    "action_accuracy": 0.9333333333333333,
+    "recall": 0.9875,
+    "context_precision": 0.6640873015873014,
+    "criteria_rate": 0.9333333333333333,
+    "support_rate": 0.9835772692915551,
+    "relevance_rate": 1.0,
+    "support_count": 21
+  },
+  "type_mean": {
+    "action_accuracy": 0.9428571428571428,
+    "criteria_rate": 0.9428571428571428
+  },
+  "by_type": {
+    "fact": {
+      "count": 3,
+      "action_accuracy": 1.0,
+      "recall": 1.0,
+      "context_precision": 0.5555555555555555,
+      "criteria_rate": 1.0,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 3
+    },
+    "reasoning": {
+      "count": 6,
+      "action_accuracy": 1.0,
+      "recall": 1.0,
+      "context_precision": 0.7685185185185186,
+      "criteria_rate": 1.0,
+      "support_rate": 0.9761904761904763,
+      "relevance_rate": 1.0,
+      "support_count": 6
+    },
+    "summary": {
+      "count": 3,
+      "action_accuracy": 1.0,
+      "recall": 0.9166666666666666,
+      "context_precision": 0.5370370370370371,
+      "criteria_rate": 1.0,
+      "support_rate": 0.9696969696969697,
+      "relevance_rate": 1.0,
+      "support_count": 3
+    },
+    "colloquial": {
+      "count": 5,
+      "action_accuracy": 1.0,
+      "recall": 1.0,
+      "context_precision": 0.5952380952380951,
+      "criteria_rate": 1.0,
+      "support_rate": 0.9777777777777779,
+      "relevance_rate": 1.0,
+      "support_count": 5
+    },
+    "false_premise": {
+      "count": 3,
+      "action_accuracy": 1.0,
+      "recall": 1.0,
+      "context_precision": 0.8055555555555555,
+      "criteria_rate": 1.0,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 3
+    },
+    "ambiguous": {
+      "count": 5,
+      "action_accuracy": 0.8,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": 0.8,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 1
+    },
+    "unanswerable": {
+      "count": 5,
+      "action_accuracy": 0.8,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": 0.8,
+      "support_rate": null,
+      "relevance_rate": 1.0,
+      "support_count": 0
+    }
+  },
+  "by_origin": {
+    "manual": {
+      "count": 15,
+      "action_accuracy": 0.9333333333333333,
+      "recall": 0.9722222222222222,
+      "context_precision": 0.6856261022927691,
+      "criteria_rate": 0.9,
+      "support_rate": 0.9775533108866442,
+      "relevance_rate": 1.0,
+      "support_count": 9
+    },
+    "document": {
+      "count": 8,
+      "action_accuracy": 1.0,
+      "recall": 1.0,
+      "context_precision": 0.6180555555555556,
+      "criteria_rate": 1.0,
+      "support_rate": 0.9821428571428571,
+      "relevance_rate": 1.0,
+      "support_count": 8
+    },
+    "synthetic": {
+      "count": 7,
+      "action_accuracy": 0.8571428571428571,
+      "recall": 1.0,
+      "context_precision": 0.7222222222222222,
+      "criteria_rate": 0.9285714285714286,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 4
+    }
+  },
+  "by_evidence": {
+    "근거를 모두 찾음": {
+      "count": 19,
+      "action_accuracy": 1.0,
+      "recall": 1.0,
+      "context_precision": 0.6668755221386798,
+      "criteria_rate": 1.0,
+      "support_rate": 0.9866332497911445,
+      "relevance_rate": 1.0,
+      "support_count": 19
+    },
+    "일부만 찾음": {
+      "count": 1,
+      "action_accuracy": 1.0,
+      "recall": 0.75,
+      "context_precision": 0.6111111111111112,
+      "criteria_rate": 1.0,
+      "support_rate": 0.9090909090909091,
+      "relevance_rate": 1.0,
+      "support_count": 1
+    },
+    "하나도 못 찾음": {
+      "count": 0,
+      "action_accuracy": null,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": null,
+      "support_rate": null,
+      "relevance_rate": null,
+      "support_count": 0
+    }
+  },
+  "actions": {
+    "confusion": {
+      "answer": {
+        "answer": 20,
+        "clarify": 0,
+        "insufficient": 0
+      },
+      "clarify": {
+        "answer": 1,
+        "clarify": 4,
+        "insufficient": 0
+      },
+      "insufficient": {
+        "answer": 0,
+        "clarify": 1,
+        "insufficient": 4
+      }
+    },
+    "precision": {
+      "answer": 0.9523809523809523,
+      "clarify": 0.8,
+      "insufficient": 1.0
+    },
+    "recall": {
+      "answer": 1.0,
+      "clarify": 0.8,
+      "insufficient": 0.8
+    },
+    "over_refusal": 0.0,
+    "over_clarify": 0.0
+  },
+  "answer_errors": 0,
+  "judge_errors": 0,
+  "replaced": 0,
+  "latency_ms": {
+    "median": 9373.0,
+    "max": 20761
+  }
+}
