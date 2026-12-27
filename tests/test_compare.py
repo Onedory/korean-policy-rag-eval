@@ -8,7 +8,7 @@ from evals import compare as c
 
 
 def row(item_id, action, expected="answer", criteria=None):
-    item = SimpleNamespace(id=item_id, expected_action=expected)
+    item = SimpleNamespace(id=item_id, expected_action=expected, type="ambiguous" if expected == "clarify" else "fact")
     judged = criteria is not None
     values = {"judged": judged, "criteria_rate": criteria, "support_rate": None}
     return {"item": item, "answered": True, "action": action, **values}
@@ -71,3 +71,18 @@ def test_report_shows_changes():
     assert "| 전체 | 2 | 0.500 | 1.000 | +0.500 |" in report
     assert "- 좋아진 문항: a" in report
     assert "| 전체 | 1 | 0 | 1.000 |" in report
+
+
+@pytest.mark.parametrize("weights", c.WEIGHTINGS.values())
+def test_weights_add_up_to_one(weights):
+    assert sum(weights.values()) == pytest.approx(1)
+
+
+def test_weighted_difference_ignores_group_size():
+    by_type = {"fact": [1.0, 1.0, 1.0], "ambiguous": [0.0]}
+    assert c.weighted_difference(by_type, {"fact": 0.5, "ambiguous": 0.5}) == (0.5, 0.5, 0.5)
+
+
+def test_missing_type_is_not_scored_as_zero():
+    rows = [row("a", "answer", criteria=1.0)]
+    assert all(line.endswith("| N/A | N/A |") for line in c.weighting_lines(rows, rows)[4:-1])

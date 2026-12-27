@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable
 from math import comb
 
-from evals.dataset import Item
+from evals.dataset import EXPECTED_ACTION, Item
 from evals.metrics import average
 from evals.record import RUNS_DIR
 from evals.report import REPORT_DIR, load_run, show
@@ -22,6 +22,15 @@ GROUPS: dict[str, Callable[[Item], bool]] = {
     "되묻기": lambda item: item.expected_action == "clarify",
     "거부": lambda item: item.expected_action == "insufficient",
     "답하기": lambda item: item.expected_action == "answer",
+}
+
+# 유형별 비중. 평가셋의 비율은 실제 질문의 비율이 아니므로, 비율을 바꿔도 결론이 같은지 본다.
+WEIGHTINGS: dict[str, dict[str, float]] = {
+    "일곱 유형을 같은 비중으로": dict.fromkeys(EXPECTED_ACTION, 1 / 7),
+    "세 행동을 같은 비중으로": {kind: 1 / 15 if action == "answer" else 1 / 3 for kind, action in EXPECTED_ACTION.items()},
+    "구어체와 모호한 질문을 절반으로": {
+        kind: 0.25 if kind in ("colloquial", "ambiguous") else 0.1 for kind in EXPECTED_ACTION
+    },
 }
 
 
@@ -91,6 +100,19 @@ def majority_change(before: dict[str, float], after: dict[str, float]) -> tuple[
     return pairs.count((False, True)), pairs.count((True, False))
 
 
+def weighted_difference(by_type: dict[str, list[float]], weights: dict[str, float]) -> tuple[float, float, float]:
+    """유형별 평균 차이를 비중대로 더한 값과 95% 구간. 유형마다 따로 다시 뽑아 비중을 유지한다."""
+
+    def total(groups: dict[str, list[float]]) -> float:
+        return sum(weights[kind] * sum(values) / len(values) for kind, values in groups.items())
+
+    rng = random.Random(SEED)
+    drawn = sorted(
+        total({kind: rng.choices(values, k=len(values)) for kind, values in by_type.items()}) for _ in range(RESAMPLES)
+    )
+    return total(by_type), drawn[int(RESAMPLES * 0.025)], drawn[int(RESAMPLES * 0.975) - 1]
+
+
 # --- 리포트 ---
 
 
@@ -114,6 +136,30 @@ def metric_table(name: str, before: list[dict], after: list[dict]) -> list[str]:
     total = compare_scores(score(before), score(after))
     better, worse = ", ".join(total["better"]) or "없음", ", ".join(total["worse"]) or "없음"
     return [*lines, "", f"- 좋아진 문항: {better}", f"- 나빠진 문항: {worse}", ""]
+
+
+def differences_by_type(name: str, before: list[dict], after: list[dict]) -> dict[str, list[float]]:
+    old, new = METRICS[name](before), METRICS[name](after)
+    types = {row["item"].id: row["item"].type for row in before}
+    groups: dict[str, list[float]] = {}
+    for item_id in old:
+        if item_id in new:
+            groups.setdefault(types[item_id], []).append(new[item_id] - old[item_id])
+    return groups
+
+
+def weighting_lines(before: list[dict], after: list[dict]) -> list[str]:
+    lines = ["## 유형 비율을 바꿔도 결론이 같은가", "", "| 비중 | 지표 | 차이 | 95% 구간 |", "|---|---|---:|---:|"]
+    # 근거 충실성은 answer로 답한 문항에만 있어 유형이 빠지므로 넣지 않는다.
+    for name in ("행동 정확도", "수용기준 충족률"):
+        by_type = differences_by_type(name, before, after)
+        for label, weights in WEIGHTINGS.items():
+            if set(by_type) != set(weights):
+                lines.append(f"| {label} | {name} | N/A | N/A |")
+                continue
+            value, low, high = weighted_difference(by_type, weights)
+            lines.append(f"| {label} | {name} | {value:+.3f} | {low:+.3f}~{high:+.3f} |")
+    return [*lines, ""]
 
 
 def mcnemar_lines(before: list[dict], after: list[dict]) -> list[str]:
@@ -157,7 +203,7 @@ def write_comparison(before: tuple, after: tuple) -> str:
     ]
     for name in METRICS:
         lines += metric_table(name, old_rows, new_rows)
-    return "\n".join([*lines, *mcnemar_lines(old_rows, new_rows)])
+    return "\n".join([*lines, *mcnemar_lines(old_rows, new_rows), *weighting_lines(old_rows, new_rows)])
 
 
 def main() -> int:
