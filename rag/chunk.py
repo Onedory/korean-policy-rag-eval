@@ -154,11 +154,11 @@ def pack(units: list[Unit], limit: int) -> list[list[Unit]]:
 # --- 청크 만들기 ---
 
 
-def chunk_document(row: dict, html: bytes) -> list[Chunk]:
+def chunk_document(row: dict, html: bytes, max_chars: int = MAX_CHARS) -> list[Chunk]:
     chunks = []
     for path, units in read_sections(html):
         header = " > ".join([row["title"], *path])
-        limit = MAX_CHARS - len(header) - 1
+        limit = max_chars - len(header) - 1
         small_units = [piece for unit in units for piece in split_unit(unit, limit)]
         for part in pack(small_units, limit):
             chunks.append(
@@ -175,9 +175,11 @@ def chunk_document(row: dict, html: bytes) -> list[Chunk]:
     return chunks
 
 
-def chunk_all(rows: list[dict], raw_dir: Path = RAW_DIR) -> list[Chunk]:
+def chunk_all(rows: list[dict], raw_dir: Path = RAW_DIR, max_chars: int = MAX_CHARS) -> list[Chunk]:
     return [
-        chunk for row in rows for chunk in chunk_document(row, (raw_dir / f"{row['doc_id']}.html").read_bytes())
+        chunk
+        for row in rows
+        for chunk in chunk_document(row, (raw_dir / f"{row['doc_id']}.html").read_bytes(), max_chars)
     ]
 
 
