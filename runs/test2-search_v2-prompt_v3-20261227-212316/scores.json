@@ -1,0 +1,180 @@
+{
+  "total": {
+    "count": 60,
+    "action_accuracy": 0.9166666666666666,
+    "recall": 0.825,
+    "context_precision": 0.5345701058201058,
+    "criteria_rate": 0.8777777777777778,
+    "support_rate": 0.9706709956709957,
+    "relevance_rate": 1.0,
+    "support_count": 33
+  },
+  "type_mean": {
+    "action_accuracy": 0.9099999999999999,
+    "criteria_rate": 0.8607142857142858
+  },
+  "by_type": {
+    "fact": {
+      "count": 0,
+      "action_accuracy": null,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": null,
+      "support_rate": null,
+      "relevance_rate": null,
+      "support_count": 0
+    },
+    "reasoning": {
+      "count": 7,
+      "action_accuracy": 1.0,
+      "recall": 0.7857142857142857,
+      "context_precision": 0.5965986394557824,
+      "criteria_rate": 0.9285714285714286,
+      "support_rate": 0.9761904761904763,
+      "relevance_rate": 1.0,
+      "support_count": 7
+    },
+    "summary": {
+      "count": 0,
+      "action_accuracy": null,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": null,
+      "support_rate": null,
+      "relevance_rate": null,
+      "support_count": 0
+    },
+    "colloquial": {
+      "count": 20,
+      "action_accuracy": 0.95,
+      "recall": 0.8375,
+      "context_precision": 0.5163789682539683,
+      "criteria_rate": 0.8333333333333333,
+      "support_rate": 0.9644110275689223,
+      "relevance_rate": 1.0,
+      "support_count": 19
+    },
+    "false_premise": {
+      "count": 3,
+      "action_accuracy": 1.0,
+      "recall": 0.8333333333333334,
+      "context_precision": 0.5111111111111111,
+      "criteria_rate": 0.6666666666666666,
+      "support_rate": 0.9583333333333334,
+      "relevance_rate": 1.0,
+      "support_count": 3
+    },
+    "ambiguous": {
+      "count": 20,
+      "action_accuracy": 1.0,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": 0.875,
+      "support_rate": null,
+      "relevance_rate": 1.0,
+      "support_count": 0
+    },
+    "unanswerable": {
+      "count": 10,
+      "action_accuracy": 0.6,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": 1.0,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 4
+    }
+  },
+  "by_origin": {
+    "synthetic": {
+      "count": 23,
+      "action_accuracy": 1.0,
+      "recall": 1.0,
+      "context_precision": 0.5533333333333333,
+      "criteria_rate": 0.8768115942028986,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 5
+    },
+    "consult": {
+      "count": 37,
+      "action_accuracy": 0.8648648648648649,
+      "recall": 0.79,
+      "context_precision": 0.5308174603174602,
+      "criteria_rate": 0.8783783783783784,
+      "support_rate": 0.9654336734693878,
+      "relevance_rate": 1.0,
+      "support_count": 28
+    }
+  },
+  "by_evidence": {
+    "근거를 모두 찾음": {
+      "count": 22,
+      "action_accuracy": 1.0,
+      "recall": 1.0,
+      "context_precision": 0.5824945887445888,
+      "criteria_rate": 0.9621212121212122,
+      "support_rate": 0.9625,
+      "relevance_rate": 1.0,
+      "support_count": 22
+    },
+    "일부만 찾음": {
+      "count": 5,
+      "action_accuracy": 1.0,
+      "recall": 0.55,
+      "context_precision": 0.6444444444444445,
+      "criteria_rate": 0.6,
+      "support_rate": 0.9714285714285715,
+      "relevance_rate": 1.0,
+      "support_count": 5
+    },
+    "하나도 못 찾음": {
+      "count": 3,
+      "action_accuracy": 0.6666666666666666,
+      "recall": 0.0,
+      "context_precision": 0.0,
+      "criteria_rate": 0.3333333333333333,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 2
+    }
+  },
+  "actions": {
+    "confusion": {
+      "answer": {
+        "answer": 29,
+        "clarify": 0,
+        "insufficient": 1
+      },
+      "clarify": {
+        "answer": 0,
+        "clarify": 20,
+        "insufficient": 0
+      },
+      "insufficient": {
+        "answer": 4,
+        "clarify": 0,
+        "insufficient": 6
+      }
+    },
+    "precision": {
+      "answer": 0.8787878787878788,
+      "clarify": 1.0,
+      "insufficient": 0.8571428571428571
+    },
+    "recall": {
+      "answer": 0.9666666666666667,
+      "clarify": 1.0,
+      "insufficient": 0.6
+    },
+    "over_refusal": 0.03333333333333333,
+    "over_clarify": 0.0
+  },
+  "answer_errors": 0,
+  "judge_errors": 0,
+  "replaced": 1,
+  "latency_ms": {
+    "median": 9601.0,
+    "max": 35811
+  }
+}
