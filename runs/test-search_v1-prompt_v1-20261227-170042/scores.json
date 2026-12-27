@@ -1,0 +1,190 @@
+{
+  "total": {
+    "count": 210,
+    "action_accuracy": 0.8095238095238095,
+    "recall": 0.638257575757576,
+    "context_precision": 0.5314393939393942,
+    "criteria_rate": 0.6583333333333332,
+    "support_rate": 0.9712962962962963,
+    "relevance_rate": 0.9857142857142858,
+    "support_count": 36
+  },
+  "type_mean": {
+    "action_accuracy": 0.7917044595616024,
+    "criteria_rate": 0.6281764201407058
+  },
+  "by_type": {
+    "fact": {
+      "count": 24,
+      "action_accuracy": 0.875,
+      "recall": 0.8125,
+      "context_precision": 0.7499999999999999,
+      "criteria_rate": 0.7708333333333333,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 7
+    },
+    "reasoning": {
+      "count": 42,
+      "action_accuracy": 0.9761904761904762,
+      "recall": 0.8333333333333334,
+      "context_precision": 0.5785714285714284,
+      "criteria_rate": 0.7857142857142857,
+      "support_rate": 0.9205128205128206,
+      "relevance_rate": 1.0,
+      "support_count": 13
+    },
+    "summary": {
+      "count": 24,
+      "action_accuracy": 0.4166666666666667,
+      "recall": 0.15624999999999997,
+      "context_precision": 0.25416666666666665,
+      "criteria_rate": 0.21875,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 3
+    },
+    "colloquial": {
+      "count": 27,
+      "action_accuracy": 0.7407407407407407,
+      "recall": 0.6851851851851852,
+      "context_precision": 0.5277777777777778,
+      "criteria_rate": 0.4629629629629629,
+      "support_rate": 1.0,
+      "relevance_rate": 0.8888888888888888,
+      "support_count": 6
+    },
+    "false_premise": {
+      "count": 15,
+      "action_accuracy": 0.8666666666666667,
+      "recall": 0.5,
+      "context_precision": 0.5,
+      "criteria_rate": 0.6333333333333333,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 5
+    },
+    "ambiguous": {
+      "count": 39,
+      "action_accuracy": 0.717948717948718,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": 0.5641025641025641,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 2
+    },
+    "unanswerable": {
+      "count": 39,
+      "action_accuracy": 0.9487179487179487,
+      "recall": null,
+      "context_precision": null,
+      "criteria_rate": 0.9615384615384616,
+      "support_rate": null,
+      "relevance_rate": 1.0,
+      "support_count": 0
+    }
+  },
+  "by_origin": {
+    "manual": {
+      "count": 105,
+      "action_accuracy": 0.7333333333333333,
+      "recall": 0.4907407407407408,
+      "context_precision": 0.38333333333333325,
+      "criteria_rate": 0.6047619047619047,
+      "support_rate": 0.9700000000000001,
+      "relevance_rate": 0.9714285714285714,
+      "support_count": 15
+    },
+    "document": {
+      "count": 51,
+      "action_accuracy": 0.7843137254901961,
+      "recall": 0.8088235294117647,
+      "context_precision": 0.6754901960784313,
+      "criteria_rate": 0.7009803921568627,
+      "support_rate": 0.9551282051282051,
+      "relevance_rate": 1.0,
+      "support_count": 13
+    },
+    "synthetic": {
+      "count": 54,
+      "action_accuracy": 0.9814814814814815,
+      "recall": 0.6111111111111112,
+      "context_precision": 0.5555555555555556,
+      "criteria_rate": 0.7222222222222222,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 8
+    }
+  },
+  "by_evidence": {
+    "근거를 모두 찾음": {
+      "count": 66,
+      "action_accuracy": 0.9393939393939394,
+      "recall": 1.0,
+      "context_precision": 0.7704545454545456,
+      "criteria_rate": 0.8333333333333333,
+      "support_rate": 0.9708333333333332,
+      "relevance_rate": 1.0,
+      "support_count": 20
+    },
+    "일부만 찾음": {
+      "count": 36,
+      "action_accuracy": 0.8611111111111112,
+      "recall": 0.5069444444444444,
+      "context_precision": 0.5361111111111111,
+      "criteria_rate": 0.513888888888889,
+      "support_rate": 0.9550000000000001,
+      "relevance_rate": 0.9166666666666666,
+      "support_count": 10
+    },
+    "하나도 못 찾음": {
+      "count": 30,
+      "action_accuracy": 0.4,
+      "recall": 0.0,
+      "context_precision": 0.0,
+      "criteria_rate": 0.175,
+      "support_rate": 1.0,
+      "relevance_rate": 1.0,
+      "support_count": 4
+    }
+  },
+  "actions": {
+    "confusion": {
+      "answer": {
+        "answer": 105,
+        "clarify": 4,
+        "insufficient": 23
+      },
+      "clarify": {
+        "answer": 3,
+        "clarify": 28,
+        "insufficient": 8
+      },
+      "insufficient": {
+        "answer": 0,
+        "clarify": 2,
+        "insufficient": 37
+      }
+    },
+    "precision": {
+      "answer": 0.9722222222222222,
+      "clarify": 0.8235294117647058,
+      "insufficient": 0.5441176470588235
+    },
+    "recall": {
+      "answer": 0.7954545454545454,
+      "clarify": 0.717948717948718,
+      "insufficient": 0.9487179487179487
+    },
+    "over_refusal": 0.17424242424242425,
+    "over_clarify": 0.030303030303030304
+  },
+  "answer_errors": 0,
+  "judge_errors": 0,
+  "replaced": 0,
+  "latency_ms": {
+    "median": 4577.0,
+    "max": 38604
+  }
+}

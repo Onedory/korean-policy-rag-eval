@@ -1,0 +1,37 @@
+{
+  "run_id": "test-search_v1-prompt_v1-20261227-170042",
+  "started_at": "2026-12-27T17:00:42+09:00",
+  "git_commit": "7d3995fab4e3cfbd8d4bd7e4b8aa2cd156dfaf56",
+  "uncommitted_changes": true,
+  "files": {
+    "data/gold/gold.jsonl": "e7afedb4e881a7c1b15b8b57cdb2b3023343112fe4f0a6b346341f828250803c",
+    "data/sources.csv": "b7c869b98eddca250acb0d076adf342a8ac0d0e53e294bcf493571ffb10319f1",
+    "prompts/answer_v1.md": "7112e0d8f2a18b3aa87cd7b47cb30f39837414853517c0259ce84561f57773d9",
+    "prompts/judge_criterion.md": "e4956f55c8deb5eb8bd7bb44f7d0e47b328b11625fee3b33262b55e64fa2a6d4",
+    "prompts/judge_claims.md": "e255297cfb4fd057589e6f8dac4bcd9089ea67b9562fd6357d835cdfc91892d0",
+    "prompts/judge_relevance.md": "a027d894962212e7a914d1d7822d4a96a065c2f0010e45134abfc873fbc75525"
+  },
+  "packages": {
+    "sentence-transformers": "6.3.0",
+    "transformers": "5.27.1",
+    "torch": "2.16.0",
+    "faiss-cpu": "1.16.1",
+    "numpy": "2.4.6"
+  },
+  "models": {
+    "answer": "gpt-6.1-terra",
+    "judge": "claude-sonnet-5-6",
+    "embedding": "dragonkue/snowflake-arctic-embed-l-v2.0-ko",
+    "embedding_revision": "55ec6e9358a56d56af759bc8372e970caf8c305f"
+  },
+  "settings": {
+    "split": "test",
+    "search": "v1",
+    "prompt": "v1",
+    "repeat": 3,
+    "top_k": 5,
+    "temperature": null,
+    "seed": null,
+    "reasoning_effort": null
+  }
+}
