@@ -4,6 +4,7 @@ import pytest
 
 from evals import judge_check as check
 from evals.dataset import GOLD_PATH, load_items
+from rag.llm import LLMError
 
 
 class FakeJudge:
@@ -36,6 +37,15 @@ def test_finished_tasks_are_not_repeated(tmp_path):
     check.run_tasks(tmp_path, {"a": tasks["a"]})
     check.run_tasks(tmp_path, tasks)
     assert calls == ["a", "b"]
+
+
+def test_one_failure_does_not_lose_the_others(tmp_path):
+    def fail():
+        raise LLMError("형식 오류")
+
+    tasks = {"bad": fail, "good": lambda: {"id": "G001-C1", "verdict": "예"}}
+    assert check.run_tasks(tmp_path, tasks) == 1
+    assert set(check.read_latest(tmp_path / "verdicts.jsonl")) == {("good", 1)}
 
 
 def test_report_counts_caught_and_missed():

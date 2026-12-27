@@ -9,7 +9,7 @@ python -m evals.judge_check    유료 호출 약 132회
 import csv
 import json
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from app.config import ConfigError, load_compare_config, load_env_file, load_model_config
@@ -24,7 +24,7 @@ from rag.llm import LLMClient, LLMError
 
 ALTERED = LABEL_DIR / "altered_claims.csv"
 FOLDER = record.RUNS_DIR / "judge-check"
-WORKERS = 4
+WORKERS = 8
 
 
 def read_altered() -> list[dict]:
@@ -65,16 +65,22 @@ def make_tasks(judges: dict[str, Judge], labels: list[dict], altered: list[dict]
     return tasks
 
 
-def run_tasks(folder: Path, tasks: dict) -> None:
-    """끝난 것부터 저장하므로, 끊기면 같은 명령으로 이어서 한다."""
+def run_tasks(folder: Path, tasks: dict) -> int:
+    """끝나는 대로 저장하고 오류는 건너뛴다. 하나가 실패해도 이미 돈을 낸 판정을 잃지 않는다. 남은 개수를 돌려준다."""
     path = folder / "verdicts.jsonl"
     done = {key for key, _ in read_latest(path)}
     todo = {key: task for key, task in tasks.items() if key not in done}
     print(f"예상 유료 호출: {len(todo)}회")
+    failed = 0
     with ThreadPoolExecutor(WORKERS) as pool:
-        results = {key: pool.submit(task) for key, task in todo.items()}
-        for key, result in results.items():
-            append(path, {"id": key, "repeat": 1, **result.result()})
+        keys = {pool.submit(task): key for key, task in todo.items()}
+        for future in as_completed(keys):
+            try:
+                append(path, future.result() | {"id": keys[future], "repeat": 1})
+            except LLMError as error:
+                failed += 1
+                print(f"  {keys[future]} 오류: {error}")
+    return failed
 
 
 # --- 리포트 ---
@@ -146,9 +152,11 @@ def main() -> int:
         FOLDER.mkdir(parents=True, exist_ok=True)
         text = json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
         (FOLDER / "run.json").write_text(text, encoding="utf-8", newline="\n")
-        judges = {name: Judge(LLMClient(config)) for name, config in configs.items()}
+        # Gemini는 지시문만으로는 JSON을 쓰지 않아 구조화 출력을 켠다. 채점 지시문은 두 Judge가 같다.
+        judges = {name: Judge(LLMClient(config), name == "compare") for name, config in configs.items()}
         items = {item.id: item for item in load_items(GOLD_PATH)}
-        run_tasks(FOLDER, make_tasks(judges, labels, altered, items))
+        if failed := run_tasks(FOLDER, make_tasks(judges, labels, altered, items)):
+            raise ValueError(f"{failed}건이 실패했습니다. 같은 명령을 다시 실행하면 실패한 것만 다시 합니다.")
         report = write_report(names, labels, altered, read_latest(FOLDER / "verdicts.jsonl"))
     except (ConfigError, FileNotFoundError, ValueError, LLMError) as error:
         print("오류:", error)

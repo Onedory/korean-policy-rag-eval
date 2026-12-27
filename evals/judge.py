@@ -44,8 +44,10 @@ class ClaimList(StrictModel):
 class Judge:
     """프롬프트 버전이나 개선 전후는 알려 주지 않는다. 알면 판정이 기울 수 있다."""
 
-    def __init__(self, client: LLMClient):
+    def __init__(self, client: LLMClient, use_schema: bool = False):
+        """엘리스의 Claude Sonnet 5.6은 구조화 출력을 거부해(HTTP 400) 기본은 지시문으로 JSON을 받는다."""
         self._client = client
+        self._use_schema = use_schema
         self._criterion_prompt = CRITERION_PROMPT.read_text(encoding="utf-8")
         self._claims_prompt = CLAIMS_PROMPT.read_text(encoding="utf-8")
         self._relevance_prompt = RELEVANCE_PROMPT.read_text(encoding="utf-8")
@@ -76,5 +78,4 @@ class Judge:
     def _ask(self, prompt: str, schema: type[BaseModel], parts: dict[str, str]):
         content = "\n\n".join(f"<{name}>\n{text}\n</{name}>" for name, text in parts.items())
         messages = [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
-        # 엘리스의 Claude Sonnet 5.6은 구조화 출력을 거부해(HTTP 400) 지시문으로 JSON을 받는다.
-        return self._client.ask(messages, schema, use_schema=False)
+        return self._client.ask(messages, schema, self._use_schema)

@@ -1,0 +1,22 @@
+{
+  "run_id": "judge-check-20261227-204200",
+  "started_at": "2026-12-27T20:42:00+09:00",
+  "git_commit": "176d82260f9c50fc81f9e0c9fb66277498a9e3e4",
+  "uncommitted_changes": true,
+  "files": {
+    "prompts/judge_criterion.md": "e4956f55c8deb5eb8bd7bb44f7d0e47b328b11625fee3b33262b55e64fa2a6d4",
+    "prompts/judge_claims.md": "e255297cfb4fd057589e6f8dac4bcd9089ea67b9562fd6357d835cdfc91892d0",
+    "data/labels/altered_claims.csv": "ed359e686f0c7a420ec463c92052964569a3a5d8bb9530f5eb27e8835f401fff"
+  },
+  "packages": {
+    "sentence-transformers": "6.3.0",
+    "transformers": "5.27.1",
+    "torch": "2.16.0",
+    "faiss-cpu": "1.16.1",
+    "numpy": "2.4.6"
+  },
+  "models": {
+    "current": "claude-sonnet-5-6",
+    "compare": "gemini-3.1-pro-preview"
+  }
+}
