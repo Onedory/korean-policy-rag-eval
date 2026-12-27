@@ -3,6 +3,7 @@
 import json
 import re
 import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -20,7 +21,8 @@ BUSY_STATUS = (429, 502, 503, 504)
 WAIT_SECONDS = (2, 6)
 # 출력이 길어 중간에 잘렸을 때 다시 부르는 설정.
 # 엘리스는 한 번에 받는 응답을 2000토큰으로 제한해, 더 길게 받으려면 스트리밍으로 요청해야 한다.
-LONG_OUTPUT = {"max_tokens": 8000, "stream": True, "stream_options": {"include_usage": True}}
+STREAM = {"stream": True, "stream_options": {"include_usage": True}}
+LONG_OUTPUT = {"max_tokens": 8000} | STREAM
 # 추론 모델은 답하기 전에 오래 생각할 수 있어 넉넉하게 둔다.
 TIMEOUT_SECONDS = 120
 
@@ -99,6 +101,24 @@ class LLMClient:
         reasons = ", ".join(str(stop_reason(body)) for body in responses)
         raise LLMOutputError(f"출력이 {MAX_ATTEMPTS}번 모두 {schema.__name__} 형식과 달랐습니다. 끝난 이유: {reasons}")
 
+    def stream(self, messages: list[dict], schema: type[BaseModel]) -> Iterator[dict]:
+        """모델이 쓰는 대로 조각을 하나씩 돌려준다. 형식 검사와 다시 요청하는 일은 받는 쪽에서 한다."""
+        payload = build_payload(self.config.model, messages, schema, True) | self._options | STREAM
+        url = self.config.base_url + "/chat/completions"
+        try:
+            for seconds in (*WAIT_SECONDS, None):
+                with self._http.stream("POST", url, json=payload) as response:
+                    if response.status_code in BUSY_STATUS and seconds is not None:
+                        time.sleep(seconds)
+                        continue
+                    if response.is_error:
+                        response.read()
+                        raise LLMError(self._describe_error(response), response.status_code)
+                    yield from read_events(response.iter_lines())
+                    return
+        except httpx.HTTPError as error:
+            raise LLMError(f"연결 실패: {type(error).__name__}") from None
+
     def _complete(self, payload: dict) -> dict:
         try:
             return self._request("POST", "/chat/completions", payload)
@@ -157,20 +177,39 @@ def build_payload(model: str, messages: list[dict], schema: type[BaseModel], use
     return {"model": model, "messages": [{"role": "system", "content": instruction}, *messages]}
 
 
+def read_events(lines: Iterable[str]) -> Iterator[dict]:
+    """스트리밍 응답의 'data: {...}' 줄을 하나씩 읽는다."""
+    for line in lines:
+        data = line.removeprefix("data:").strip()
+        if not line.startswith("data:") or data == "[DONE]":
+            continue
+        try:
+            chunk = json.loads(data)
+        except ValueError:
+            raise LLMError("스트리밍 조각을 읽을 수 없습니다.") from None
+        if "error" in chunk:
+            raise LLMError("모델이 쓰는 도중에 오류를 보냈습니다.")
+        yield chunk
+
+
+def piece_text(chunk: dict) -> str:
+    """조각 하나에 든 글. 사용량만 든 마지막 조각은 빈 문자열이다."""
+    return "".join((choice.get("delta") or {}).get("content") or "" for choice in chunk.get("choices") or [])
+
+
 def join_stream(text: str) -> dict | None:
     """스트리밍으로 나뉘어 온 조각을 한 번에 받은 응답과 같은 모양으로 합친다."""
     content, reason, model, usage = "", None, None, None
-    lines = [line.removeprefix("data:").strip() for line in text.splitlines() if line.startswith("data:")]
     try:
-        chunks = [json.loads(line) for line in lines if line != "[DONE]"]
-    except ValueError:
+        chunks = list(read_events(text.splitlines()))
+    except LLMError:
         return None
     for chunk in chunks:
         model = chunk.get("model") or model
         # 사용량은 choices가 빈 마지막 조각에 들어 있다.
         usage = chunk.get("usage") or usage
+        content += piece_text(chunk)
         for choice in chunk.get("choices") or []:
-            content += (choice.get("delta") or {}).get("content") or ""
             reason = choice.get("finish_reason") or reason
     if not chunks:
         return None

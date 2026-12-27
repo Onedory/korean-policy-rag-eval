@@ -3,13 +3,15 @@
 import logging
 import re
 import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic_core import from_json
 
 from app.schemas import Action, AskResponse, Citation, Meta
-from rag.llm import LLMClient
+from rag.llm import LLMClient, LLMOutputError, piece_text
 from rag.retrieve import TOP_K, Hit, Retriever
 from rag.toc import TOC_TOP_K, TocRetriever
 
@@ -77,6 +79,7 @@ def make_retriever(version: str, retriever: Retriever, client: LLMClient) -> Ret
 
 
 SEARCH_TOP_K = {"v1": TOP_K, "v2": TOC_TOP_K}
+Event = tuple[str, dict]  # 스트리밍으로 보낼 (이벤트 이름, 내용)
 
 
 class Answerer:
@@ -112,6 +115,97 @@ class Answerer:
         latency_ms = round((time.perf_counter() - start) * 1000)
         meta = Meta(model=model, prompt_version=self._prompt_version, latency_ms=latency_ms)
         return AnswerResult(build_response(draft, hits, meta), hits, llm_responses, found.llm_responses, rejections)
+
+
+    def stream(self, question: str) -> Iterator[Event]:
+        """answer와 같은 답을 쓰는 대로 나누어 보낸다. 인용 검사를 통과하기 전에는 글을 한 글자도 보내지 않는다."""
+        if self._draft_format is not EvidenceFirstDraft:
+            raise ValueError("글을 인용보다 먼저 쓰는 프롬프트는 스트리밍할 수 없습니다.")
+        start = time.perf_counter()
+        yield "status", {"step": "searching"}
+        hits = self._retriever.find(question).hits
+        yield "status", {"step": "writing"}
+        messages = build_messages(self._system_prompt, question, hits)
+
+        draft, model = None, None
+        for number in range(1, MAX_GENERATIONS + 1):
+            try:
+                draft, model = yield from stream_draft(self._client.stream(messages, EvidenceFirstDraft), hits)
+                break
+            except RejectedDraft as problem:
+                logger.warning("답변 검사 실패 %d/%d: %s", number, MAX_GENERATIONS, problem)
+        if draft is None:
+            draft = EvidenceFirstDraft(action="insufficient", missing_info=[], citations=[], message=FALLBACK_MESSAGE)
+            yield from send_all(draft, hits)
+        latency_ms = round((time.perf_counter() - start) * 1000)
+        meta = Meta(model=model, prompt_version=self._prompt_version, latency_ms=latency_ms)
+        yield "done", build_response(draft, hits, meta).model_dump()
+
+
+# --- 스트리밍 ---
+
+class RejectedDraft(Exception):
+    """글을 내보내기 전에 검사에 걸렸다. 아직 보낸 것이 없으므로 다시 만들 수 있다."""
+
+
+def stream_draft(chunks: Iterable[dict], hits: list[Hit]) -> Iterator[Event]:
+    """조각을 이어 붙이며 읽다가, 인용이 모두 오면 검사하고 그때부터 글을 보낸다. 끝나면 (답, 모델 ID)를 돌려준다."""
+    text, sent, model = "", 0, None
+    for chunk in chunks:
+        model = chunk.get("model") or model
+        text += piece_text(chunk)
+        partial = read_partial(text)
+        if partial is None:
+            continue
+        if sent == 0:
+            if problem := find_problem(partial, hits):
+                raise RejectedDraft(problem)
+            yield "sources", source_event(partial, hits)
+        if len(partial.message) > sent:
+            yield "delta", {"text": partial.message[sent:]}
+            sent = len(partial.message)
+
+    try:
+        draft = EvidenceFirstDraft.model_validate_json(text)
+    except ValidationError:
+        if sent:
+            raise LLMOutputError("글을 보내는 도중에 출력이 끊겼습니다.") from None
+        raise RejectedDraft("출력 형식이 다름") from None
+    if sent == 0:
+        if problem := find_problem(draft, hits):
+            raise RejectedDraft(problem)
+        yield from send_all(draft, hits)
+    return draft, model
+
+
+def read_partial(text: str) -> EvidenceFirstDraft | None:
+    """덜 온 JSON을 읽는다. 글이 시작됐으면 그 앞의 인용은 다 온 것이다. 아직이면 None이다."""
+    if not text.strip():
+        return None
+    try:
+        values = from_json(text, allow_partial="trailing-strings")
+    except ValueError:
+        return None
+    # 모델이 순서를 어겨 글을 먼저 쓰면 마지막 항목이 글이 아니다. 그때는 끝까지 받은 뒤에 검사한다.
+    if not isinstance(values, dict) or list(values) != list(EvidenceFirstDraft.model_fields):
+        return None
+    if not values["message"].strip():
+        return None
+    try:
+        return EvidenceFirstDraft.model_validate(values)
+    except ValidationError:
+        return None
+
+
+def source_event(draft: EvidenceFirstDraft, hits: list[Hit]) -> dict:
+    """글보다 먼저 보여 줄 것: 행동, 되묻는 정보, 확인한 출처, 기준일"""
+    response = build_response(draft, hits, Meta(model=None, prompt_version="", latency_ms=0))
+    return response.model_dump(include={"action", "missing_info", "citations", "as_of", "disclaimer"})
+
+
+def send_all(draft: EvidenceFirstDraft, hits: list[Hit]) -> Iterator[Event]:
+    yield "sources", source_event(draft, hits)
+    yield "delta", {"text": draft.message}
 
 
 def build_messages(system_prompt: str, question: str, hits: list[Hit]) -> list[dict]:
