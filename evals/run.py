@@ -7,24 +7,27 @@ python -m evals.run --resume 실행ID          끊긴 곳부터 이어서 실행
 import argparse
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
 from app.config import ConfigError, load_embedding_config, load_env_file, load_model_config
 from evals import record
-from evals.dataset import GOLD_PATH, Item, load_items
-from evals.freeze import check_frozen
+from evals.dataset import Item, gold_files, load_items
+from evals.freeze import check_frozen, frozen_path
 from evals.judge import CLAIMS_PROMPT, CRITERION_PROMPT, RELEVANCE_PROMPT, Judge
 from evals.report import JUDGED_REPEAT, cited_texts, finish_run, read_latest, read_lines
 from rag.chunk import Chunk
 from rag.collect import SOURCES
-from rag.generate import PROMPT_DIR, SEARCH_TOP_K, Answerer, make_retriever
+from rag.generate import PROMPT_DIR, SEARCH_TOP_K, Answerer, AnswerResult, make_retriever
 from rag.llm import LLMClient, LLMError
 from rag.retrieve import Retriever
 
 # Key나 주소가 틀리면 나머지 문항도 모두 실패하므로 바로 멈춘다.
 FATAL_STATUS = (401, 403, 404)
+# 동시에 처리하는 문항 수
+WORKERS = 4
 
 
 # --- 준비 ---
@@ -40,7 +43,7 @@ def select_items(items: list[Item], split: str) -> list[Item]:
 def make_meta(settings: dict, answer_model: str, judge_model: str, index_meta: dict) -> dict:
     judge_prompts = [CRITERION_PROMPT, CLAIMS_PROMPT, RELEVANCE_PROMPT]
     search_prompts = [PROMPT_DIR / "search_toc.md"] if settings["search"] == "v2" else []
-    files = [GOLD_PATH, SOURCES, PROMPT_DIR / f"answer_{settings['prompt']}.md", *search_prompts, *judge_prompts]
+    files = [*gold_files(settings["split"]), SOURCES, PROMPT_DIR / f"answer_{settings['prompt']}.md", *search_prompts, *judge_prompts]
     meta = record.conditions(f"{settings['split']}-search_{settings['search']}-prompt_{settings['prompt']}", files)
     # 응답에 적힌 실제 모델 ID는 문항마다 원본 응답에 남는다.
     meta["models"] = {
@@ -92,20 +95,37 @@ def finished(path: Path) -> set[tuple[str, int]]:
 # --- 실행 ---
 
 
+def work_together(todo: list, work: Callable) -> Iterator[tuple]:
+    """여러 건을 동시에 하고 (할 일, 결과)를 처음 순서대로 돌려준다."""
+    # 첫 건은 혼자 한다. Key가 틀렸으면 나머지를 부르기 전에 여기서 멈춘다.
+    for task in todo[:1]:
+        yield task, work(task)
+    with ThreadPoolExecutor(WORKERS) as pool:
+        try:
+            yield from zip(todo[1:], pool.map(work, todo[1:]))
+        finally:
+            pool.shutdown(cancel_futures=True)
+
+
 def run_answers(folder: Path, items: list[Item], repeat: int, answerer: Answerer) -> None:
     path = folder / "answers.jsonl"
     done = finished(path)
     saved_chunks = {row["chunk_id"] for row in read_lines(folder / "chunks.jsonl")}
     todo = [(item, number) for number in range(1, repeat + 1) for item in items if (item.id, number) not in done]
-    for count, (item, number) in enumerate(todo, 1):
-        row = {"id": item.id, "repeat": number, "error": None}
+
+    def answer(task: tuple[Item, int]) -> AnswerResult | LLMError:
         try:
-            result = answerer.answer(item.question)
+            return answerer.answer(task[0].question)
         except LLMError as error:
             if error.status in FATAL_STATUS:
                 raise
-            append(path, row | {"error": str(error)})
-            print(f"  답변 {count}/{len(todo)} {item.id} 오류: {error}")
+            return error
+
+    for count, ((item, number), result) in enumerate(work_together(todo, answer), 1):
+        row = {"id": item.id, "repeat": number, "error": None}
+        if isinstance(result, LLMError):
+            append(path, row | {"error": str(result)})
+            print(f"  답변 {count}/{len(todo)} {item.id} 오류: {result}")
             continue
         for hit in result.hits:
             # 청크 글은 한 번만 저장한다. 이것이 있어야 색인 없이도 점수를 다시 계산할 수 있다.
@@ -145,17 +165,18 @@ def run_judge_step(
     answers = read_latest(folder / "answers.jsonl")
     keys = [(item, (item.id, JUDGED_REPEAT)) for item in items]
     todo = [(item, answers[key]) for item, key in keys if key not in done and not answers[key]["error"]]
-    for count, (item, answer) in enumerate(todo, 1):
-        row = {"id": item.id, "repeat": JUDGED_REPEAT, "error": None}
+
+    def judge(task: tuple[Item, dict]) -> dict:
         try:
-            row |= judge_one(item, answer["response"])
-            print(f"  {label} {count}/{len(todo)} {item.id}")
+            return {"error": None, **judge_one(task[0], task[1]["response"])}
         except LLMError as error:
             if error.status in FATAL_STATUS:
                 raise
-            row["error"] = str(error)
-            print(f"  {label} {count}/{len(todo)} {item.id} 오류: {error}")
-        append(path, row)
+            return {"error": str(error)}
+
+    for count, ((item, _), result) in enumerate(work_together(todo, judge), 1):
+        append(path, {"id": item.id, "repeat": JUDGED_REPEAT, **result})
+        print(f"  {label} {count}/{len(todo)} {item.id}" + (f" 오류: {result['error']}" if result["error"] else ""))
 
 
 def show_expected_calls(items: list[Item], repeat: int, search: str) -> None:
@@ -184,12 +205,13 @@ def execute(args: argparse.Namespace) -> Path:
         old = json.loads((folder / "run.json").read_text(encoding="utf-8"))
         settings = {key: old["settings"].get(key, value) for key, value in settings.items()}
 
-    items = select_items(load_items(GOLD_PATH), settings["split"])
+    items = [item for path in gold_files(settings["split"]) for item in load_items(path)]
+    items = select_items(items, settings["split"])
     answer_config, judge_config = load_model_config("ANSWER"), load_model_config("JUDGE")
     retriever = Retriever.load(load_embedding_config().model)
     meta = make_meta(settings, answer_config.model, judge_config.model, retriever.meta)
     if settings["split"] != "dev":
-        check_frozen(meta)
+        check_frozen(meta, frozen_path(settings["split"]))
     if old:
         check_same_conditions(old, meta)
         write_meta(folder, old | {"files": meta["files"]})
@@ -212,7 +234,7 @@ def execute(args: argparse.Namespace) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description="평가 실행")
     target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--split", choices=["dev", "test", "all"])
+    target.add_argument("--split", choices=["dev", "test", "test2", "all"])
     target.add_argument("--resume", metavar="실행ID")
     parser.add_argument("--search", choices=list(SEARCH_TOP_K), default="v1", help="v1: 임베딩, v2: 목차")
     parser.add_argument("--prompt", default="v1", help="answer_<이름>.md의 이름")

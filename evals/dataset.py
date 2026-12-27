@@ -21,6 +21,8 @@ from rag.collect import RAW_DIR, load_sources
 
 GOLD_DIR = Path(__file__).resolve().parents[1] / "data" / "gold"
 GOLD_PATH = GOLD_DIR / "gold.jsonl"
+# 첫 Test의 답을 읽고 안내문을 고친 뒤, 그 안내문을 확인하려고 새로 만든 문항이다.
+NEW_PATH = GOLD_DIR / "test2.jsonl"
 
 EXPECTED_ACTION: dict[str, Action] = {
     "fact": "answer",
@@ -78,7 +80,7 @@ class Criterion(StrictModel):
 
 class Item(StrictModel):
     id: str
-    split: Literal["dev", "test"]
+    split: Literal["dev", "test", "test2"]
     type: str
     question: str
     expected_action: Action
@@ -101,6 +103,13 @@ def load_items(path: Path) -> list[Item]:
             except ValidationError as error:
                 raise ValueError(f"{path.name} {number}번째 줄의 형식이 틀렸습니다.\n{error}") from None
     return items
+
+
+def gold_files(split: str) -> list[Path]:
+    """그 구분을 평가할 때 필요한 문항 파일. all은 만든 문항 전체다."""
+    if split == "all":
+        return [path for path in (GOLD_PATH, NEW_PATH) if path.exists()]
+    return [NEW_PATH if split == "test2" else GOLD_PATH]
 
 
 # --- 인용문 확인 ---
@@ -211,6 +220,16 @@ def check_all(items: list[Item], corpus: Corpus) -> dict[str, list[str]]:
     }
 
 
+def check_new(items: list[Item], old: list[Item], corpus: Corpus) -> dict[str, list[str]]:
+    """새 Test는 출처별 개수를 정하지 않았다. 대신 옛 문항과 겹치지 않는지 본다."""
+    errors = [f"{item.id}: {problem}" for item in items for problem in check_item(item, corpus)]
+    errors += [f"{item.id}: split은 test2여야 합니다." for item in items if item.split != "test2"]
+    return {
+        "고칠 것": errors + check_duplicates(old + items),
+        "검수 전 문항": [item.id for item in items if not item.reviewed],
+    }
+
+
 # --- 출력 ---
 
 
@@ -228,20 +247,25 @@ def show(items: list[Item], target: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="평가 문항 검사")
-    parser.add_argument("--show", metavar="대상", help="dev, test 또는 문항 ID")
+    parser.add_argument("--show", metavar="대상", help="dev, test, test2 또는 문항 ID")
+    parser.add_argument("--new", action="store_true", help="새 Test(test2.jsonl)를 검사한다")
     args = parser.parse_args()
     sys.stdout.reconfigure(errors="replace")
     try:
-        items = load_items(GOLD_PATH)
+        old, new = load_items(GOLD_PATH), load_items(NEW_PATH) if NEW_PATH.exists() else []
     except ValueError as error:
         print("오류:", error)
         return 1
     if args.show:
-        show(items, args.show)
+        show(old + new, args.show)
         return 0
 
-    results = check_all(items, Corpus())
-    print(f"Gold Set {len(items)}/{sum(QUOTA.values())}개")
+    if args.new:
+        results = check_new(new, old, Corpus())
+        print(f"새 Test {len(new)}개", dict(Counter(item.type for item in new)))
+    else:
+        results = check_all(old, Corpus())
+        print(f"Gold Set {len(old)}/{sum(QUOTA.values())}개")
     for name, problems in results.items():
         print(f"\n[{name}] {len(problems)}건")
         separator = ", " if name == "검수 전 문항" else "\n  "

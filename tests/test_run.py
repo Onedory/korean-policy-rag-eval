@@ -92,6 +92,18 @@ class FakeJudge:
         return {"quote": "", "reason": "딴소리", "verdict": verdict, "llm_responses": []}
 
 
+@pytest.fixture(autouse=True)
+def one_at_a_time(monkeypatch):
+    """부른 순서를 확인하려고 하나씩 처리한다."""
+    monkeypatch.setattr(r, "WORKERS", 1)
+
+
+def test_working_together_keeps_order(monkeypatch):
+    monkeypatch.setattr(r, "WORKERS", 4)
+    assert list(r.work_together([3, 1, 2], lambda n: n * 10)) == [(3, 30), (1, 10), (2, 20)]
+    assert list(r.work_together([], lambda n: n)) == []
+
+
 @pytest.fixture
 def folder(tmp_path):
     meta = r.make_meta({"split": "dev", "search": "v1", "prompt": "v1", "repeat": 1}, "ans", "jud", INDEX_META)
