@@ -89,7 +89,8 @@ class Item(StrictModel):
     # manual: 사람이 문서를 보지 않고 쓴 질문
     # document: 원문을 먼저 읽고 만든 질문, 또는 원문에 실린 공식 Q&A
     # synthetic: LLM이 상황을 상상해 만든 질문
-    origin: Literal["manual", "document", "synthetic"]
+    # consult: 공개된 상담 질문의 상황만 참고해 새로 쓴 질문
+    origin: Literal["manual", "document", "synthetic", "consult"]
     author: str  # 본인, 지인1, GPT, Claude, 고용24 Q&A 등
     reviewed: bool
 

@@ -134,6 +134,8 @@ def build_scores(rows: list[dict]) -> dict:
     done = [row for row in rows if row["answered"]]
     by_type = {kind: summarize([r for r in rows if r["item"].type == kind]) for kind in EXPECTED_ACTION}
     latencies = [row["latency_ms"] for row in done]
+    # 새 Test에는 consult가 있고 manual과 document가 없다. 실제로 있는 출처만 적는다.
+    origins = [origin for origin in (*ORIGINS, "consult") if any(row["item"].origin == origin for row in rows)]
     return {
         "total": summarize(rows),
         # 문항이 많은 유형이 점수를 좌우하지 않도록, 유형별 점수를 똑같은 비중으로 평균한 값도 본다.
@@ -141,7 +143,7 @@ def build_scores(rows: list[dict]) -> dict:
             key: average([score[key] for score in by_type.values()]) for key in ("action_accuracy", "criteria_rate")
         },
         "by_type": by_type,
-        "by_origin": {origin: summarize([r for r in rows if r["item"].origin == origin]) for origin in ORIGINS},
+        "by_origin": {origin: summarize([r for r in rows if r["item"].origin == origin]) for origin in origins},
         "by_evidence": {name: summarize(group) for name, group in group_by_evidence(rows).items()},
         "actions": score_actions(rows),
         "answer_errors": len(rows) - len(done),
