@@ -31,8 +31,8 @@ BASELINE = "v3"
 VARIANTS = {
     "v4": ("v4", {}),
     "v5": ("v5", {}),
-    "v4-medium": ("v4", {"reasoning_effort": "medium"}),
-    "v5-medium": ("v5", {"reasoning_effort": "medium"}),
+    "v6": ("v6", {}),
+    "v6-medium": ("v6", {"reasoning_effort": "medium"}),
 }
 FOLDER = record.RUNS_DIR / "answer-lab"
 WORKERS = 8
@@ -146,7 +146,7 @@ def write_report(items: list[Item], baseline: dict[str, dict], results: dict[str
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         *[score_line(name, items, scores, baseline) for name, scores in {BASELINE: baseline, **results}.items()],
         "",
-        "v4와 v5는 이 문항들의 실패를 읽고 고친 안내문이라, 점수가 실제보다 높게 나온다. 결론은 새 Test로만 낸다.",
+        "v4부터 v6까지는 이 문항들의 실패를 읽고 고친 안내문이라, 점수가 실제보다 높게 나온다. 결론은 새 Test로만 낸다.",
         "",
     ])
 

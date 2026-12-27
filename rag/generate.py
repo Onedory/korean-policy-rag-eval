@@ -52,7 +52,7 @@ class EvidenceFirstDraft(BaseModel):
 
 
 # 프롬프트에 적힌 출력 순서와 맞춘다. 여기에 없는 버전은 글을 먼저 쓴다.
-DRAFT_FORMATS = {"v5": EvidenceFirstDraft}
+DRAFT_FORMATS = {"v5": EvidenceFirstDraft, "v6": EvidenceFirstDraft}
 
 
 @dataclass(frozen=True)

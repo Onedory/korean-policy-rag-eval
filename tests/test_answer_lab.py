@@ -27,11 +27,11 @@ def test_practice_uses_saved_search_results():
     assert all(len(hits[item.question]) == 10 for item in items)
 
 
-def test_v5_writes_evidence_before_message_and_sends_options():
+def test_v6_writes_evidence_before_message_and_sends_options():
     items, hits, _ = lab.load_practice()
     reply = {"action": "clarify", "missing_info": ["이유"], "citations": [], "message": "왜 그만두셨나요?"}
     client, requests = make_client(reply, {"reasoning_effort": "medium"})
-    result = Answerer(lab.SavedRetriever(hits), client, "v5").answer(items[0].question)
+    result = Answerer(lab.SavedRetriever(hits), client, "v6").answer(items[0].question)
 
     fields = list(requests[0]["response_format"]["json_schema"]["schema"]["properties"])
     assert fields == list(EvidenceFirstDraft.model_fields) == ["action", "missing_info", "citations", "message"]
