@@ -24,3 +24,55 @@ def reciprocal_rank(item: Item, chunks: list[Chunk]) -> float | None:
         if any(has_evidence(chunk, evidence) for evidence in item.evidence):
             return 1 / rank
     return 0.0
+
+
+# --- 행동 ---
+
+ACTIONS = ("answer", "clarify", "insufficient")
+Pair = tuple[str, str]  # (기대 행동, 실제 행동)
+
+
+def ratio(count: int, total: int) -> float | None:
+    """나눌 대상이 없으면 0이 아니라 None이다. 0으로 쓰면 성능이 나쁜 것처럼 보인다."""
+    return count / total if total else None
+
+
+def average(values: list[float | None]) -> float | None:
+    known = [value for value in values if value is not None]
+    return sum(known) / len(known) if known else None
+
+
+def confusion(pairs: list[Pair]) -> dict[str, dict[str, int]]:
+    return {expected: {actual: pairs.count((expected, actual)) for actual in ACTIONS} for expected in ACTIONS}
+
+
+def precision(pairs: list[Pair], action: str) -> float | None:
+    """그 행동을 고른 것 중 맞은 비율. 낮으면 쓸데없이 그 행동을 한다는 뜻이다."""
+    chosen = [expected for expected, actual in pairs if actual == action]
+    return ratio(chosen.count(action), len(chosen))
+
+
+def action_rate(pairs: list[Pair], expected: str, actual: str) -> float | None:
+    """기대 행동이 expected인 문항 중 actual을 고른 비율.
+
+    둘이 같으면 그 행동의 Recall이다. answer 문항에서 insufficient를 고른 비율은 과잉 거부율이다.
+    """
+    chosen = [chosen for wanted, chosen in pairs if wanted == expected]
+    return ratio(chosen.count(actual), len(chosen))
+
+
+# --- Judge 판정 ---
+
+
+def yes_rate(verdicts: list[str]) -> float | None:
+    return ratio(verdicts.count("예"), len(verdicts))
+
+
+def cohen_kappa(first: list[str], second: list[str]) -> float | None:
+    """우연히 일치할 만큼을 뺀 일치도. 둘 다 한 가지 답만 했으면 계산할 수 없다."""
+    total = len(first)
+    if total == 0:
+        return None
+    agreed = sum(a == b for a, b in zip(first, second, strict=True)) / total
+    by_chance = sum(first.count(label) * second.count(label) for label in {*first, *second}) / total**2
+    return None if by_chance == 1 else (agreed - by_chance) / (1 - by_chance)
