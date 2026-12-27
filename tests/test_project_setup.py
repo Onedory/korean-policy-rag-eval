@@ -56,6 +56,8 @@ def test_env_example_has_all_keys_and_no_secret():
         "COMPARE_JUDGE_MODEL",
         "EMBEDDING_MODEL",
         "COMPARE_EMBEDDING_MODEL",
+        "GENERATOR_BASE_URL",
+        "GENERATOR_MODEL",
     }
     assert values["ELICE_API_KEY"] == ""
 
