@@ -22,3 +22,6 @@ models/
 
 # Claude 데스크톱 앱이 만드는 폴더
 Claude outputs/
+
+# 재배포 허락을 확인하지 못한 원문 (공개 상담 질문)
+data/private/
