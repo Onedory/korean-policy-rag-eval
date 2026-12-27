@@ -109,3 +109,9 @@ def test_list_models():
     client, requests = make_client(httpx.Response(200, json={"data": [{"id": "a"}, {"id": "b"}]}))
     assert client.list_models() == ["a", "b"]
     assert str(requests[0].url) == "https://test/v1/models"
+
+
+def test_json_in_code_block_is_accepted_without_retry():
+    client, requests = make_client(completion('```json\n{"message": "a"}\n```'))
+    assert client.ask(MESSAGES, Reply, use_schema=False).parsed.message == "a"
+    assert len(requests) == 1

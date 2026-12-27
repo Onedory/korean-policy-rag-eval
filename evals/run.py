@@ -1,0 +1,197 @@
+"""답변 생성, 채점, 요약 리포트를 명령 하나로 실행한다.
+
+python -m evals.run --split dev --prompt v1
+python -m evals.run --resume 실행ID          끊긴 곳부터 이어서 실행한다. 끝난 문항은 다시 부르지 않는다
+"""
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+from app.config import ConfigError, load_embedding_config, load_env_file, load_model_config
+from evals import record
+from evals.dataset import GOLD_PATH, Item, load_items
+from evals.judge import CLAIMS_PROMPT, CRITERION_PROMPT, Judge
+from evals.report import JUDGED_REPEAT, cited_texts, finish_run, read_latest, read_lines
+from rag.chunk import Chunk
+from rag.collect import SOURCES
+from rag.generate import PROMPT_DIR, Answerer
+from rag.llm import LLMClient, LLMError
+from rag.retrieve import TOP_K, Retriever
+
+# Key나 주소가 틀리면 나머지 문항도 모두 실패하므로 바로 멈춘다.
+FATAL_STATUS = (401, 403, 404)
+
+
+# --- 준비 ---
+
+
+def select_items(items: list[Item], split: str) -> list[Item]:
+    if split != "dev":
+        raise ValueError("아직 고정하지 않아 Test를 실행할 수 없습니다. evals.freeze로 고정한 뒤에 실행합니다.")
+    chosen = [item for item in items if item.split == split]
+    if waiting := [item.id for item in chosen if not item.reviewed]:
+        raise ValueError(f"검수하지 않은 문항이 있습니다: {', '.join(waiting)}")
+    return chosen
+
+
+def make_meta(settings: dict, answer_model: str, judge_model: str, index_meta: dict) -> dict:
+    files = [GOLD_PATH, SOURCES, PROMPT_DIR / f"answer_{settings['prompt']}.md", CRITERION_PROMPT, CLAIMS_PROMPT]
+    meta = record.conditions(f"{settings['split']}-{settings['prompt']}", files)
+    # 응답에 적힌 실제 모델 ID는 문항마다 원본 응답에 남는다.
+    meta["models"] = {
+        "answer": answer_model,
+        "judge": judge_model,
+        "embedding": index_meta["model"],
+        "embedding_revision": index_meta["revision"],
+    }
+    # temperature, seed, 추론 강도는 지원을 확인하지 못해 보내지 않았다는 뜻으로 null을 적는다.
+    meta["settings"] = {**settings, "top_k": TOP_K, "temperature": None, "seed": None, "reasoning_effort": None}
+    return meta
+
+
+def start_run(meta: dict, items: list[Item], base: Path) -> Path:
+    folder = base / meta["run_id"]
+    folder.mkdir(parents=True)
+    text = json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
+    (folder / "run.json").write_text(text, encoding="utf-8", newline="\n")
+    for item in items:
+        append(folder / "items.jsonl", item.model_dump())
+    return folder
+
+
+def check_same_conditions(old: dict, new: dict) -> None:
+    """조건이 바뀐 채로 이어서 실행하면 한 점수 안에 서로 다른 실험이 섞인다."""
+    changed = [key for key in ("files", "models", "settings", "packages") if old[key] != new[key]]
+    if changed:
+        raise ValueError(f"처음 실행한 때와 조건이 달라 이어서 실행할 수 없습니다: {', '.join(changed)}")
+
+
+def append(path: Path, row: dict) -> None:
+    # 한 문항이 끝날 때마다 바로 저장해야 중간에 끊겨도 이어서 할 수 있다.
+    with path.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def finished(path: Path) -> set[tuple[str, int]]:
+    """오류 없이 끝난 (문항, 반복 번호). 오류가 난 문항은 이어서 실행할 때 다시 한다."""
+    return {key for key, row in read_latest(path).items() if not row["error"]}
+
+
+# --- 실행 ---
+
+
+def run_answers(folder: Path, items: list[Item], repeat: int, answerer: Answerer) -> None:
+    path = folder / "answers.jsonl"
+    done = finished(path)
+    saved_chunks = {row["chunk_id"] for row in read_lines(folder / "chunks.jsonl")}
+    todo = [(item, number) for number in range(1, repeat + 1) for item in items if (item.id, number) not in done]
+    for count, (item, number) in enumerate(todo, 1):
+        row = {"id": item.id, "repeat": number, "error": None}
+        try:
+            result = answerer.answer(item.question)
+        except LLMError as error:
+            if error.status in FATAL_STATUS:
+                raise
+            append(path, row | {"error": str(error)})
+            print(f"  답변 {count}/{len(todo)} {item.id} 오류: {error}")
+            continue
+        for hit in result.hits:
+            # 청크 글은 한 번만 저장한다. 이것이 있어야 색인 없이도 점수를 다시 계산할 수 있다.
+            if hit.chunk.chunk_id not in saved_chunks:
+                append(folder / "chunks.jsonl", asdict(hit.chunk))
+                saved_chunks.add(hit.chunk.chunk_id)
+        row |= {
+            "response": result.response.model_dump(),
+            "hits": [{"chunk_id": hit.chunk.chunk_id, "score": round(hit.score, 6)} for hit in result.hits],
+            "rejections": result.rejections,
+            "llm_responses": result.llm_responses,
+        }
+        append(path, row)
+        print(f"  답변 {count}/{len(todo)} {item.id} {item.expected_action} → {result.response.action}")
+
+
+def run_judgments(folder: Path, items: list[Item], judge: Judge) -> None:
+    path = folder / "judgments.jsonl"
+    done = finished(path)
+    answers = read_latest(folder / "answers.jsonl")
+    chunks = {row["chunk_id"]: Chunk(**row) for row in read_lines(folder / "chunks.jsonl")}
+    keys = [(item, (item.id, JUDGED_REPEAT)) for item in items]
+    todo = [(item, answers[key]) for item, key in keys if key not in done and not answers[key]["error"]]
+    for count, (item, answer) in enumerate(todo, 1):
+        row = {"id": item.id, "repeat": JUDGED_REPEAT, "error": None}
+        response = answer["response"]
+        try:
+            row |= judge.judge(item, response["message"], cited_texts(response, chunks))
+            print(f"  채점 {count}/{len(todo)} {item.id}")
+        except LLMError as error:
+            if error.status in FATAL_STATUS:
+                raise
+            row["error"] = str(error)
+            print(f"  채점 {count}/{len(todo)} {item.id} 오류: {error}")
+        append(path, row)
+
+
+def show_expected_calls(items: list[Item], repeat: int) -> None:
+    answers = len(items) * repeat
+    criteria = sum(len(item.criteria) for item in items)
+    print(f"예상 유료 호출: 답변 {answers}회, 채점 {criteria}~{criteria + len(items)}회 (형식 오류로 다시 부르면 늘어남)")
+
+
+# --- 명령 ---
+
+
+def execute(args: argparse.Namespace) -> Path:
+    settings = {"split": args.split, "prompt": args.prompt, "repeat": args.repeat}
+    old = None
+    if args.resume:
+        folder = record.RUNS_DIR / args.resume
+        old = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+        settings = {key: old["settings"][key] for key in settings}
+
+    items = select_items(load_items(GOLD_PATH), settings["split"])
+    answer_config, judge_config = load_model_config("ANSWER"), load_model_config("JUDGE")
+    retriever = Retriever.load(load_embedding_config().model)
+    meta = make_meta(settings, answer_config.model, judge_config.model, retriever.meta)
+    if old:
+        check_same_conditions(old, meta)
+    else:
+        folder = start_run(meta, items, record.RUNS_DIR)
+        show_expected_calls(items, settings["repeat"])
+
+    print("실행 ID:", folder.name)
+    try:
+        run_answers(folder, items, settings["repeat"], Answerer(retriever, LLMClient(answer_config), settings["prompt"]))
+        run_judgments(folder, items, Judge(LLMClient(judge_config)))
+    except (KeyboardInterrupt, LLMError):
+        print(f"\n중단됐습니다. 이어서 하려면: python -m evals.run --resume {folder.name}")
+        raise
+    return finish_run(folder)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="평가 실행")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--split", choices=["dev", "test", "all"])
+    target.add_argument("--resume", metavar="실행ID")
+    parser.add_argument("--prompt", default="v1", help="answer_<이름>.md의 이름")
+    parser.add_argument("--repeat", type=int, default=1, help="문항마다 답변을 만드는 횟수")
+    args = parser.parse_args()
+    sys.stdout.reconfigure(errors="replace")
+    load_env_file()
+    try:
+        path = execute(args)
+    except (ConfigError, FileNotFoundError, ValueError, LLMError) as error:
+        print("오류:", error)
+        return 1
+    except KeyboardInterrupt:
+        return 1
+    print("\n" + path.read_text(encoding="utf-8").split("## 실패한 문항")[0])
+    print("전체 리포트:", path.relative_to(record.ROOT).as_posix())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

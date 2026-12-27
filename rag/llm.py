@@ -1,6 +1,7 @@
 """엘리스 ML API(OpenAI 호환)를 호출하고, 응답을 Pydantic으로 검사한다."""
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -83,7 +84,7 @@ class LLMClient:
             body = self._request("POST", "/chat/completions", payload)
             responses.append(body)
             try:
-                return LLMResult(schema.model_validate_json(get_content(body)), responses)
+                return LLMResult(schema.model_validate_json(remove_code_block(get_content(body))), responses)
             except ValidationError:
                 continue
         raise LLMOutputError(f"출력이 {MAX_ATTEMPTS}번 모두 {schema.__name__} 형식과 달랐습니다.")
@@ -135,3 +136,8 @@ def get_content(body: dict) -> str:
         raise LLMError("응답에 choices[0].message.content가 없습니다.") from None
     # 모델이 답을 거부하면 null이 올 수 있다. 빈 문자열은 형식 오류로 처리된다.
     return content or ""
+
+
+def remove_code_block(text: str) -> str:
+    """지시문으로 JSON을 요구하면 ```json 안에 넣어 주는 모델이 있다. 내용은 맞으므로 재시도하지 않고 벗긴다."""
+    return re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
